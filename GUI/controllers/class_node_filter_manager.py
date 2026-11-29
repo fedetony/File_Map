@@ -4,7 +4,8 @@ from datetime import datetime
 import re
 
 from controllers.class_tree_node_manager import TreeNode,TreeManager
-from controllers.class_filemap_cli_manager import FileMapCliManager
+# from controllers.class_filemap_cli_manager import FileMapCliManager
+from models.class_filter_data import FilterData as NodeFilter
 
 def compile_regex(value):
     """
@@ -27,51 +28,6 @@ def compile_regex(value):
         return re.compile(str(value), re.IGNORECASE)
     except re.error as eee:
         raise ValueError(f"Invalid regular expression: {eee}")
-    
-@dataclass
-class NodeFilter:
-    """
-    Definition and state of a tree-node filter.
-    """
-
-    id: str
-    name: str
-    value: Any
-    predicate: Callable[[Any, Any], bool]
-
-    enabled: bool = True
-    description: str = ""
-    msg: str = "" # warnings errors to user
-
-    # Optional callback used to validate/prepare the value.
-    validator: Callable[[Any], Any] | None = None
-
-    # Optional callback for GUI/display purposes.
-    formatter: Callable[[Any], str] | None = None
-
-    def set_value(self, value):
-        """Set filter value, optionally passing through validator."""
-
-        if self.validator is not None:
-            value = self.validator(value)
-
-        self.value = value
-
-    def matches(self, node:TreeNode) -> bool:
-        """Return True if node passes this filter."""
-
-        if not self.enabled:
-            return True
-
-        return bool(self.predicate(node, self.value))
-
-    def display_value(self) -> str:
-        """Return value formatted for GUI display."""
-
-        if self.formatter is not None:
-            return self.formatter(self.value)
-
-        return str(self.value)
 
 @dataclass
 class FilterNode:
@@ -97,31 +53,79 @@ class NodeFilterManager:
     # Add
     # ---------------------------------------------------------
 
-    def add_filter(
-        self,
-        id: str,
-        name: str,
-        value: Any,
-        predicate: Callable[[Any, Any], bool],
-        enabled: bool = True,
-        description: str = "",
-        validator: Callable[[Any], Any] | None = None,
-    ) -> NodeFilter:
+    def add_filter(self, *args, **kwargs) -> NodeFilter:
+        """
+        Add a filter.
 
-        if id in self._filters:
-            raise ValueError(f"Filter id already exists: {id}")
+        Supported forms:
 
-        node_filter = NodeFilter(
-            id=id,
-            name=name,
-            value=value,
-            predicate=predicate,
-            enabled=enabled,
-            description=description,
-            validator=validator,
-        )
+            add_filter(filter_data)
 
-        self._filters[id] = node_filter
+            add_filter(
+                id="f1",
+                name="My filter",
+                filter_type="name_contains",
+                value="hello",
+                predicate=my_predicate,
+            )
+
+            add_filter(
+                "f1",
+                "My filter",
+                "hello",
+                my_predicate,
+            )
+        """
+
+        # -----------------------------------------------------
+        # Existing FilterData instance
+        # -----------------------------------------------------
+
+        if len(args) == 1 and isinstance(args[0], NodeFilter):
+            if kwargs:
+                raise TypeError(
+                    "Cannot combine FilterData with keyword arguments."
+                )
+            node_filter = args[0]
+
+        # -----------------------------------------------------
+        # Construct FilterData from arguments
+        # -----------------------------------------------------
+
+        else:
+
+            if args:
+                names = [
+                    "id",
+                    "name",
+                    "value",
+                    "predicate",
+                    "enabled",
+                    "description",
+                    "validator",
+                ]
+
+                if len(args) > len(names):
+                    raise TypeError("Too many positional arguments.")
+
+                for name, value in zip(names, args):
+                    if name in kwargs:
+                        raise TypeError(
+                            f"Multiple values for argument {name!r}."
+                        )
+                    kwargs[name] = value
+            node_filter = NodeFilter(**kwargs)
+
+        # -----------------------------------------------------
+        # Validate and register
+        # -----------------------------------------------------
+
+        if node_filter.id in self._filters:
+            raise ValueError(
+                f"Filter id already exists: {node_filter.id}"
+            )
+
+        self._filters[node_filter.id] = node_filter
 
         return node_filter
 
@@ -387,7 +391,14 @@ class TreeFilterHelper:
         "dt_file_accessed",
     }
 
-    def __init__(self, fmap:FileMapCliManager, tree_manager:TreeManager, filter_manager=None, log_callback=None):
+    #def __init__(self, fmap:FileMapCliManager, tree_manager:TreeManager, filter_manager=None, log_callback=None):
+    def __init__(
+            self,
+            fmap=None,
+            tree_manager=None,
+            filter_manager=None,
+            log_callback=None,
+        ):
         self.fmap = fmap
         self.tree_manager = tree_manager
         self._fields_cache={}
@@ -531,6 +542,7 @@ class TreeFilterHelper:
             self.filters.add_filter(
                 id=id,
                 name=name,
+                filter_type=filter_type,
                 value=value,
                 predicate=predicate,
                 enabled=True,
@@ -544,6 +556,20 @@ class TreeFilterHelper:
             self.log_callback(f"Adding Filter: {eee}")
             return False
 
+    def get_predicate(self, filter_type):
+        predicate = self._predicate_map.get(filter_type)
+
+        if predicate is None:
+            raise ValueError(
+                f"Unknown filter type: {filter_type!r}"
+            )
+        return predicate
+
+    def get_validator(self, filter_type):
+        return self._validator_map.get(filter_type)
+    
+    def get_filter_types(self):
+        return dict(self._predicate_map)
 
     def remove_filter(self, id) -> bool:
         """Remove a filter"""
@@ -706,6 +732,7 @@ class TreeFilterHelper:
             return compile_regex(value)
         except ValueError as eee:
             self.log_callback(f"Regex Error: {eee}")
+            raise ValueError(eee)
             return None
 
     def _filter_name_regex(self, node:TreeNode, pattern:re.Pattern):
@@ -715,6 +742,12 @@ class TreeFilterHelper:
         Empty pattern = filter disabled logically, so everything passes.
         Invalid regex = False.
         """
+        if not pattern:
+            return True
+
+        if isinstance(pattern, str):
+            pattern = compile_regex(pattern)
+
         if pattern is None:
             return True
 
@@ -728,6 +761,13 @@ class TreeFilterHelper:
         Empty pattern = filter disabled logically, so everything passes.
         Invalid regex = False.
         """
+
+        if not pattern:
+            return True
+
+        if isinstance(pattern, str):
+            pattern = compile_regex(pattern)
+
         if pattern is None:
             return True
 
@@ -1080,4 +1120,3 @@ class TreeFilterHelper:
         Get all selected nodes from the TreeManager.
         """
         return self.tree_manager.get_selected_nodes()
-

@@ -628,6 +628,13 @@ class MappingMenu(QtCore.QObject):
             self._menu_deepen_shallow_map, context
         )
 
+        menu.addSeparator()
+        
+        self._add_action_to_menu(
+            "Delete Selected Maps", 
+            self._menu_delete_maps, context
+        )
+
         return menu
 
     def build_multi_map_menu(self, selected_maps, context):

@@ -1,0 +1,953 @@
+# class_filter_expression_editor.py
+
+import re
+
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from controllers.class_node_filter_manager import (
+    FilterNode,
+    AndNode,
+    OrNode,
+)
+
+LOGICAL_OPERATORS = [
+    "&&",
+    "||",
+    "(",
+    ")",
+]
+
+# ============================================================
+# EXPRESSION PARSER
+# ============================================================
+
+class FilterExpressionParser:
+    """
+    Parses filter expressions.
+
+    Supported syntax:
+
+        f1
+
+        f1 && f2
+
+        f1 || f2
+
+        f1 && (f2 || f3)
+
+        (f1 || f2) && (f3 || f4)
+
+    AND has higher precedence than OR.
+
+    NOT is intentionally not supported.
+    """
+
+    def __init__(self, text):
+
+        self.text = str(text or "")
+        self.pos = 0
+        self.length = len(self.text)
+
+    def parse(self):
+
+        self._skip_spaces()
+
+        if self.pos >= self.length:
+            raise ValueError("Expression is empty.")
+
+        result = self._parse_or()
+
+        self._skip_spaces()
+
+        if self.pos < self.length:
+            raise ValueError(
+                f"Unexpected text at position {self.pos}: "
+                f"{self.text[self.pos:]!r}"
+            )
+
+        return result
+
+    def _parse_or(self):
+
+        children = [self._parse_and()]
+
+        while True:
+
+            self._skip_spaces()
+
+            if self._match("||"):
+                children.append(self._parse_and())
+            else:
+                break
+
+        if len(children) == 1:
+            return children[0]
+
+        return OrNode(children)
+
+    def _parse_and(self):
+
+        children = [self._parse_primary()]
+
+        while True:
+
+            self._skip_spaces()
+
+            if self._match("&&"):
+                children.append(self._parse_primary())
+            else:
+                break
+
+        if len(children) == 1:
+            return children[0]
+
+        return AndNode(children)
+
+    def _parse_primary(self):
+
+        self._skip_spaces()
+
+        if self._match("("):
+
+            expression = self._parse_or()
+
+            self._skip_spaces()
+
+            if not self._match(")"):
+                raise ValueError(
+                    f"Missing ')' at position {self.pos}."
+                )
+
+            return expression
+
+        return self._parse_filter()
+
+    def _parse_filter(self):
+
+        self._skip_spaces()
+
+        match = re.match(
+            r"[A-Za-z_][A-Za-z0-9_]*",
+            self.text[self.pos:]
+        )
+
+        if not match:
+            raise ValueError(
+                f"Expected filter ID at position {self.pos}."
+            )
+
+        filter_id = match.group(0)
+
+        self.pos += len(filter_id)
+
+        return FilterNode(filter_id)
+
+    def _skip_spaces(self):
+
+        while (
+            self.pos < self.length
+            and self.text[self.pos].isspace()
+        ):
+            self.pos += 1
+
+    def _match(self, value):
+
+        if self.text.startswith(value, self.pos):
+
+            self.pos += len(value)
+
+            return True
+
+        return False
+
+
+def parse_filter_expression(text):
+    """
+    Parse a textual filter expression.
+
+    Returns:
+        FilterNode / AndNode / OrNode
+    """
+
+    return FilterExpressionParser(text).parse()
+
+# ============================================================
+# EXPRESSION VALIDATION
+# ============================================================
+
+def validate_filter_expression(expression, filter_manager):
+    """
+    Validate that every referenced filter ID exists.
+
+    Disabled filters are permitted for now.
+    Their evaluation follows NodeFilter.matches().
+    """
+
+    if isinstance(expression, FilterNode):
+
+        if not filter_manager.has_filter(expression.filter_id):
+
+            raise ValueError(
+                f"Unknown filter ID: {expression.filter_id!r}"
+            )
+
+        return True
+
+    if isinstance(expression, (AndNode, OrNode)):
+
+        if not expression.children:
+            raise ValueError(
+                "Logical expression contains no children."
+            )
+
+        for child in expression.children:
+            validate_filter_expression(
+                child,
+                filter_manager
+            )
+
+        return True
+
+    raise TypeError(
+        f"Unknown expression type: "
+        f"{type(expression).__name__}"
+    )
+
+# ============================================================
+# FILTER EXPRESSION EDITOR
+# ============================================================
+
+class FilterExpressionEditor(QtWidgets.QWidget):
+    """
+    Visual editor for FilterExpression trees.
+
+    Supports:
+
+        Filter A
+
+        Filter A AND Filter B
+
+        Filter A OR Filter B
+
+        Filter A AND (Filter B OR Filter C)
+
+    The widget does not evaluate filters.
+
+    It only manages and exposes the expression tree.
+    """
+
+    expressionChanged = QtCore.pyqtSignal(object)
+
+    def __init__(
+        self,
+        filter_manager,
+        parent=None,
+        expression=None,
+    ):
+        super().__init__(parent)
+
+        self.filters = filter_manager
+        self.expression = expression
+
+        self._build_ui()
+        self._connect_signals()
+
+        self.set_expression(expression)
+
+    # ---------------------------------------------------------
+    # UI
+    # ---------------------------------------------------------
+
+    def _build_ui(self):
+
+        layout = QtWidgets.QVBoxLayout(self)
+
+        layout.setContentsMargins(2, 2, 2, 2)
+
+        # -----------------------------------------------------
+        # Text expression editor
+        # -----------------------------------------------------
+
+        self.text_editor = QtWidgets.QPlainTextEdit()
+
+        self.text_editor.setPlaceholderText(
+            "Enter expression: f1 && (f2 || f3)"
+        )
+
+        self.text_editor.setMaximumHeight(65)
+
+        layout.addWidget(self.text_editor)
+
+        self.parse_button = QtWidgets.QPushButton(
+            "Build Expression"
+        )
+
+        layout.addWidget(self.parse_button)
+        # -----------------------------------------------------
+        # Expression tree
+        # -----------------------------------------------------
+
+        self.tree = QtWidgets.QTreeWidget()
+
+        self.tree.setHeaderLabels(
+            ["Expression", "Status"]
+        )
+
+        self.tree.setColumnWidth(0, 350)
+
+        self.tree.setAlternatingRowColors(True)
+
+        self.tree.setSelectionMode(
+            QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
+        )
+
+        self.tree.setContextMenuPolicy(
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu
+        )
+
+        layout.addWidget(self.tree)
+
+        # -----------------------------------------------------
+        # Editing controls
+        # -----------------------------------------------------
+
+        controls = QtWidgets.QHBoxLayout()
+
+        self.and_button = QtWidgets.QPushButton("AND")
+        self.or_button = QtWidgets.QPushButton("OR")
+        self.group_button = QtWidgets.QPushButton("Group")
+        self.remove_button = QtWidgets.QPushButton("Remove")
+
+        self.up_button = QtWidgets.QToolButton()
+        self.up_button.setText("↑")
+
+        self.down_button = QtWidgets.QToolButton()
+        self.down_button.setText("↓")
+
+        controls.addWidget(self.and_button)
+        controls.addWidget(self.or_button)
+        controls.addWidget(self.group_button)
+        controls.addWidget(self.remove_button)
+
+        controls.addStretch()
+
+        controls.addWidget(self.up_button)
+        controls.addWidget(self.down_button)
+
+        layout.addLayout(controls)
+
+    # ---------------------------------------------------------
+    # Signals
+    # ---------------------------------------------------------
+
+    def _connect_signals(self):
+
+        self.and_button.clicked.connect(
+            lambda: self.add_group("AND")
+        )
+
+        self.or_button.clicked.connect(
+            lambda: self.add_group("OR")
+        )
+
+        self.group_button.clicked.connect(
+            self.group_selected
+        )
+
+        self.remove_button.clicked.connect(
+            self.remove_selected
+        )
+
+        self.up_button.clicked.connect(
+            lambda: self.move_selected(-1)
+        )
+
+        self.down_button.clicked.connect(
+            lambda: self.move_selected(1)
+        )
+
+        self.tree.customContextMenuRequested.connect(
+            self._show_context_menu
+        )
+
+        self.parse_button.clicked.connect(
+            self._parse_text_expression
+        )
+
+    # ---------------------------------------------------------
+    # Expression -> UI
+    # ---------------------------------------------------------
+
+    def set_expression(self, expression):
+        self.expression = expression
+
+        self.tree.clear()
+        if expression is not None:
+            item = self._expression_to_item(expression)
+            self.tree.addTopLevelItem(item)
+            self.tree.expandAll()
+
+        self.text_editor.blockSignals(True)
+
+        self.text_editor.setPlainText(
+            self._expression_to_text(expression)
+        )
+
+        self.text_editor.blockSignals(False)
+
+    def _expression_to_item(self, expression):
+
+        if isinstance(expression, FilterNode):
+
+            node_filter = self.filters.get_filter(
+                expression.filter_id
+            )
+
+            if node_filter is None:
+                name = expression.filter_id
+                status = "Missing"
+
+            else:
+                name = (
+                    f"{node_filter.name} "
+                    f"[{node_filter.id}]"
+                )
+
+                status = (
+                    "Enabled"
+                    if node_filter.enabled
+                    else "Disabled"
+                )
+
+            item = QtWidgets.QTreeWidgetItem(
+                [name, status]
+            )
+
+            item.setData(
+                0,
+                QtCore.Qt.ItemDataRole.UserRole,
+                ("FILTER", expression.filter_id),
+            )
+
+            if status != "Enabled":
+                item.setForeground(
+                    1,
+                    QtGui.QBrush(
+                        QtGui.QColor("gray")
+                    ),
+                )
+
+            return item
+
+        if isinstance(expression, AndNode):
+            kind = "AND"
+            label = "AND  ( && )"
+
+        elif isinstance(expression, OrNode):
+            kind = "OR"
+            label = "OR  ( || )"
+
+        else:
+            raise TypeError(
+                f"Unknown expression: {type(expression).__name__}"
+            )
+
+        item = QtWidgets.QTreeWidgetItem(
+            [label, "Group"]
+        )
+
+        item.setData(
+            0,
+            QtCore.Qt.ItemDataRole.UserRole,
+            (kind, None),
+        )
+
+        for child in expression.children:
+
+            item.addChild(
+                self._expression_to_item(child)
+            )
+
+        return item
+
+    # ---------------------------------------------------------
+    # UI -> Expression
+    # ---------------------------------------------------------
+
+    def get_expression(self):
+        expressions = []
+        for index in range(self.tree.topLevelItemCount()):
+            expression = self._item_to_expression(
+                self.tree.topLevelItem(index)
+            )
+
+            if expression is not None:
+                expressions.append(expression)
+
+        if not expressions:
+            return None
+
+        if len(expressions) == 1:
+            return expressions[0]
+
+        return AndNode(expressions)
+
+    def _item_to_expression(self, item):
+
+        data = item.data(
+            0,
+            QtCore.Qt.ItemDataRole.UserRole,
+        )
+
+        if not data:
+            raise ValueError("Invalid expression item.")
+
+        kind, filter_id = data
+
+        if kind == "FILTER":
+
+            if not self.filters.has_filter(filter_id):
+                raise ValueError(
+                    f"Unknown filter: {filter_id!r}"
+                )
+
+            return FilterNode(filter_id)
+
+        children = []
+
+        for index in range(item.childCount()):
+            child = self._item_to_expression(
+                item.child(index)
+            )
+            if child is not None:
+                children.append(child)
+
+        if not children:
+            return None
+
+        if kind == "AND":
+            return AndNode(children)
+
+        if kind == "OR":
+            return OrNode(children)
+
+        raise ValueError(
+            f"Unknown expression operation: {kind}"
+        )
+
+    # ---------------------------------------------------------
+    # Add filter
+    # ---------------------------------------------------------
+
+    def add_filter(self, filter_id):
+
+        node_filter = self.filters.get_filter(filter_id)
+
+        if node_filter is None:
+            raise ValueError(
+                f"Unknown filter: {filter_id!r}"
+            )
+
+        item = QtWidgets.QTreeWidgetItem([
+            f"{node_filter.name} [{filter_id}]",
+            "Enabled" if node_filter.enabled else "Disabled",
+        ])
+
+        item.setData(
+            0,
+            QtCore.Qt.ItemDataRole.UserRole,
+            ("FILTER", filter_id),
+        )
+
+        self._insert_item(item)
+
+    # ---------------------------------------------------------
+    # Add logical group
+    # ---------------------------------------------------------
+
+    def add_group(self, operator="AND"):
+
+        if operator not in ("AND", "OR"):
+            raise ValueError(
+                f"Invalid logical operator: {operator}"
+            )
+
+        label = (
+            "AND  ( && )"
+            if operator == "AND"
+            else "OR  ( || )"
+        )
+
+        item = QtWidgets.QTreeWidgetItem(
+            [label, "Group"]
+        )
+
+        item.setData(
+            0,
+            QtCore.Qt.ItemDataRole.UserRole,
+            (operator, None),
+        )
+
+        self._insert_item(item)
+
+    # ---------------------------------------------------------
+    # Insert item
+    # ---------------------------------------------------------
+
+    def _insert_item(self, item):
+
+        selected = self.tree.currentItem()
+
+        if selected is None:
+
+            self.tree.addTopLevelItem(item)
+
+        elif selected.parent() is not None:
+
+            parent = selected.parent()
+
+            parent.insertChild(
+                parent.indexOfChild(selected) + 1,
+                item,
+            )
+
+        else:
+
+            self.tree.insertTopLevelItem(
+                self.tree.indexOfTopLevelItem(selected) + 1,
+                item,
+            )
+
+        self.tree.setCurrentItem(item)
+
+        item.setExpanded(True)
+
+        self._notify_changed()
+
+    # ---------------------------------------------------------
+    # Remove
+    # ---------------------------------------------------------
+
+    def remove_selected(self):
+
+        item = self.tree.currentItem()
+
+        if item is None:
+            return
+
+        parent = item.parent()
+
+        if parent:
+
+            parent.removeChild(item)
+
+        else:
+
+            index = self.tree.indexOfTopLevelItem(item)
+
+            self.tree.takeTopLevelItem(index)
+
+        self._notify_changed()
+
+    # ---------------------------------------------------------
+    # Move
+    # ---------------------------------------------------------
+
+    def move_selected(self, direction):
+
+        item = self.tree.currentItem()
+
+        if item is None:
+            return
+
+        parent = item.parent()
+
+        if parent is None:
+
+            index = self.tree.indexOfTopLevelItem(item)
+            count = self.tree.topLevelItemCount()
+
+        else:
+
+            index = parent.indexOfChild(item)
+            count = parent.childCount()
+
+        new_index = index + direction
+
+        if not 0 <= new_index < count:
+            return
+
+        if parent is None:
+
+            self.tree.takeTopLevelItem(index)
+
+            self.tree.insertTopLevelItem(
+                new_index,
+                item,
+            )
+
+        else:
+
+            parent.takeChild(index)
+
+            parent.insertChild(
+                new_index,
+                item,
+            )
+
+        self.tree.setCurrentItem(item)
+
+        self._notify_changed()
+
+    # ---------------------------------------------------------
+    # Group selected items
+    # ---------------------------------------------------------
+
+    def group_selected(self):
+
+        items = self.tree.selectedItems()
+
+        if len(items) < 2:
+            return
+
+        parent = items[0].parent()
+
+        if any(item.parent() is not parent for item in items):
+            return
+
+        indexes = sorted(
+            (
+                parent.indexOfChild(item)
+                if parent
+                else self.tree.indexOfTopLevelItem(item)
+            )
+            for item in items
+        )
+
+        if indexes != list(
+            range(indexes[0], indexes[-1] + 1)
+        ):
+            return
+
+        group = QtWidgets.QTreeWidgetItem(
+            ["AND  ( && )", "Group"]
+        )
+
+        group.setData(
+            0,
+            QtCore.Qt.ItemDataRole.UserRole,
+            ("AND", None),
+        )
+
+        if parent:
+
+            parent.insertChild(indexes[0], group)
+
+            for item in items:
+                index = parent.indexOfChild(item)
+                parent.takeChild(index)
+                group.addChild(item)
+
+        else:
+
+            self.tree.insertTopLevelItem(
+                indexes[0],
+                group,
+            )
+
+            for item in items:
+                index = self.tree.indexOfTopLevelItem(item)
+                self.tree.takeTopLevelItem(index)
+                group.addChild(item)
+
+        group.setExpanded(True)
+
+        self.tree.setCurrentItem(group)
+
+        self._notify_changed()
+
+    # ---------------------------------------------------------
+    # Text editor
+    # ---------------------------------------------------------
+    def _parse_text_expression(self):
+
+        expression_text = self.text_editor.toPlainText().strip()
+        if not expression_text:
+            self.clear()
+            return
+
+        try:
+            expression = parse_filter_expression(
+                expression_text
+            )
+            self.filters._validate_expression(expression)
+            self.set_expression(expression)
+            self._notify_changed()
+
+        except (ValueError, TypeError) as exc:
+
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Invalid expression",
+                str(exc),
+            )
+    
+    def _expression_to_text(self, expression):
+
+        if expression is None:
+            return ""
+
+        if isinstance(expression, FilterNode):
+            return expression.filter_id
+
+        if isinstance(expression, AndNode):
+
+            return " && ".join(
+                f"({self._expression_to_text(child)})"
+                if isinstance(child, OrNode)
+                else self._expression_to_text(child)
+                for child in expression.children
+            )
+
+        if isinstance(expression, OrNode):
+
+            return " || ".join(
+                self._expression_to_text(child)
+                for child in expression.children
+            )
+
+        raise TypeError(
+            f"Unknown expression: {type(expression).__name__}"
+        )
+    # ---------------------------------------------------------
+    # Context menu
+    # ---------------------------------------------------------
+
+    def _show_context_menu(self, position):
+
+        item = self.tree.itemAt(position)
+
+        if item is None:
+            return
+
+        menu = QtWidgets.QMenu(self)
+
+        add_and = menu.addAction("Add AND group")
+        add_or = menu.addAction("Add OR group")
+
+        menu.addSeparator()
+
+        group = menu.addAction("Group selected items")
+
+        menu.addSeparator()
+
+        remove = menu.addAction("Remove")
+
+        action = menu.exec(
+            self.tree.viewport().mapToGlobal(position)
+        )
+
+        if action == add_and:
+            self.add_group("AND")
+
+        elif action == add_or:
+            self.add_group("OR")
+
+        elif action == group:
+            self.group_selected()
+
+        elif action == remove:
+            self.remove_selected()
+
+    # ---------------------------------------------------------
+    # Clear
+    # ---------------------------------------------------------
+
+    def clear(self):
+
+        self.tree.clear()
+
+        self.expression = None
+
+        self._notify_changed()
+
+    # ---------------------------------------------------------
+    # Notifications
+    # ---------------------------------------------------------
+
+    def _notify_changed(self):
+
+        try:
+            self.expression = self.get_expression()
+
+        except (ValueError, TypeError):
+            self.expression = None
+
+        self.expressionChanged.emit(
+            self.expression
+        )
+
+    # ---------------------------------------------------------
+    # Public API
+    # ---------------------------------------------------------
+
+    def refresh(self):
+        """
+        Refresh filter names and enabled/disabled states
+        without changing the expression structure.
+        """
+
+        self.set_expression(self.get_expression())
+
+    def set_filter_manager(self, filter_manager):
+
+        self.filters = filter_manager
+
+        self.refresh()
+
+    def validate(self):
+
+        try:
+            expression = self.get_expression()
+
+            self.filters._validate_expression(expression)
+
+            return True, ""
+
+        except (ValueError, TypeError) as exc:
+
+            return False, str(exc)
+
+
+# '''
+# How the dialog will use it
+
+# In class_filter_expression_dialog.py, we can now replace its duplicated QTreeWidget and editing methods with:
+# python
+
+# from widgets.class_filter_expression_editor import (
+#     FilterExpressionEditor
+# )
+
+# And in its constructor:
+# python
+
+# self.expression_editor = FilterExpressionEditor(
+#     filter_manager=self.filters,
+#     expression=expression,
+# )
+
+# expression_layout.addWidget(
+#     self.expression_editor,
+#     1,
+# )
+
+# The dialog can then retrieve the result using:
+# python
+
+# expression = self.expression_editor.get_expression()
+
+# One architectural detail worth noting: this is a first implementation of the visual editor. The current root-level implicit AND and the requirement for homogeneous groups are temporary limitations. Before relying on it for complex expressions, I'd improve the tree model so mixed expressions are always represented explicitly.
+
+# That will make expressions such as f1 && (f2 || f3) unambiguous and preserve their exact structure when edited and reloaded. 😁
+# '''
