@@ -10,6 +10,8 @@ from controllers.class_node_filter_manager import (
     OrNode,
 )
 
+from widgets.class_explorer_tree_widget import OptionPopup
+
 LOGICAL_OPERATORS = [
     "&&",
     "||",
@@ -248,8 +250,14 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
         self.filters = filter_manager
         self.expression = expression
-
+        self._expression_history = []
+        self._max_history = 50
+        
         self._build_ui()
+        self.history_popup = OptionPopup(
+            target_edit=self.text_editor,
+            parent=self,
+        )
         self._connect_signals()
 
         self.set_expression(expression)
@@ -259,14 +267,19 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     # ---------------------------------------------------------
 
     def _build_ui(self):
-
         layout = QtWidgets.QVBoxLayout(self)
-
         layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(4)
 
         # -----------------------------------------------------
-        # Text expression editor
+        # Expression input
         # -----------------------------------------------------
+
+        input_layout = QtWidgets.QHBoxLayout()
+
+        self.expression_label = QtWidgets.QLabel(
+            "Filter expression:"
+        )
 
         self.text_editor = QtWidgets.QPlainTextEdit()
 
@@ -274,67 +287,80 @@ class FilterExpressionEditor(QtWidgets.QWidget):
             "Enter expression: f1 && (f2 || f3)"
         )
 
-        self.text_editor.setMaximumHeight(65)
+        self.text_editor.setMaximumHeight(40)
 
-        layout.addWidget(self.text_editor)
-
-        self.parse_button = QtWidgets.QPushButton(
-            "Build Expression"
+        self.expression_highlighter = FilterExpressionHighlighter(
+            self.text_editor.document(),
+            self.filters,
+            self,
         )
 
-        layout.addWidget(self.parse_button)
+        self.parse_button = QtWidgets.QPushButton("Build")
+
+        self.history_button = QtWidgets.QToolButton()
+        self.history_button.setText("History")
+        self.history_button.setToolTip(
+            "Load a previous expression"
+        )
+
+        input_layout.addWidget(self.expression_label)
+        input_layout.addWidget(self.text_editor, 1)
+        input_layout.addWidget(self.parse_button)
+        input_layout.addWidget(self.history_button)
+
+        layout.addLayout(input_layout)
+
+        # -----------------------------------------------------
+        # Validation
+        # -----------------------------------------------------
+
+        validation_layout = QtWidgets.QHBoxLayout()
+
+        self.validation_label = QtWidgets.QLabel(
+            "Enter a filter expression."
+        )
+
+        self.validation_label.setTextFormat(
+            QtCore.Qt.TextFormat.RichText
+        )
+
+        self.show_tree_checkbox = QtWidgets.QCheckBox(
+            "Show tree"
+        )
+
+        self.show_tree_checkbox.setChecked(True)
+
+        validation_layout.addWidget(
+            self.validation_label,
+            1,
+        )
+
+        validation_layout.addWidget(
+            self.show_tree_checkbox
+        )
+
+        layout.addLayout(validation_layout)
+
         # -----------------------------------------------------
         # Expression tree
         # -----------------------------------------------------
 
         self.tree = QtWidgets.QTreeWidget()
 
-        self.tree.setHeaderLabels(
-            ["Expression", "Status"]
-        )
+        self.tree.setHeaderLabels([
+            "Expression",
+            "Status",
+        ])
 
         self.tree.setColumnWidth(0, 350)
 
         self.tree.setAlternatingRowColors(True)
 
-        self.tree.setSelectionMode(
-            QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
-        )
+        self.tree.setRootIsDecorated(True)
 
-        self.tree.setContextMenuPolicy(
-            QtCore.Qt.ContextMenuPolicy.CustomContextMenu
-        )
+        layout.addWidget(self.tree, 1)
 
-        layout.addWidget(self.tree)
-
-        # -----------------------------------------------------
-        # Editing controls
-        # -----------------------------------------------------
-
-        controls = QtWidgets.QHBoxLayout()
-
-        self.and_button = QtWidgets.QPushButton("AND")
-        self.or_button = QtWidgets.QPushButton("OR")
-        self.group_button = QtWidgets.QPushButton("Group")
-        self.remove_button = QtWidgets.QPushButton("Remove")
-
-        self.up_button = QtWidgets.QToolButton()
-        self.up_button.setText("↑")
-
-        self.down_button = QtWidgets.QToolButton()
-        self.down_button.setText("↓")
-
-        controls.addWidget(self.and_button)
-        controls.addWidget(self.or_button)
-        controls.addWidget(self.group_button)
-        controls.addWidget(self.remove_button)
-
-        controls.addStretch()
-
-        controls.addWidget(self.up_button)
-        controls.addWidget(self.down_button)
-
-        layout.addLayout(controls)
+        self.tree.setVisible(True)
 
     # ---------------------------------------------------------
     # Signals
@@ -342,38 +368,54 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
     def _connect_signals(self):
 
-        self.and_button.clicked.connect(
-            lambda: self.add_group("AND")
-        )
-
-        self.or_button.clicked.connect(
-            lambda: self.add_group("OR")
-        )
-
-        self.group_button.clicked.connect(
-            self.group_selected
-        )
-
-        self.remove_button.clicked.connect(
-            self.remove_selected
-        )
-
-        self.up_button.clicked.connect(
-            lambda: self.move_selected(-1)
-        )
-
-        self.down_button.clicked.connect(
-            lambda: self.move_selected(1)
-        )
-
-        self.tree.customContextMenuRequested.connect(
-            self._show_context_menu
-        )
-
         self.parse_button.clicked.connect(
             self._parse_text_expression
         )
 
+        self.text_editor.installEventFilter(self)
+
+        self.show_tree_checkbox.toggled.connect(
+            self.tree.setVisible
+        )
+
+        self.history_button.clicked.connect(
+            self._show_history
+        )
+
+        self.history_popup.optionSelected.connect(
+            self._history_selected
+        )
+
+    def eventFilter(self, obj, event):
+
+        if obj is self.text_editor:
+
+            if event.type() == QtCore.QEvent.Type.KeyPress:
+
+                key = event.key()
+                modifiers = event.modifiers()
+
+                # --------------------------------
+                # TAB: Autocomplete
+                # --------------------------------
+                if key == QtCore.Qt.Key.Key_Tab:
+
+                    if not modifiers:
+                        self._autocomplete()
+                        return True
+
+                # --------------------------------
+                # ENTER: Build expression
+                # --------------------------------
+                if key in (
+                    QtCore.Qt.Key.Key_Return,
+                    QtCore.Qt.Key.Key_Enter,
+                ):
+
+                    self._parse_text_expression()
+                    return True
+
+        return super().eventFilter(obj, event)
     # ---------------------------------------------------------
     # Expression -> UI
     # ---------------------------------------------------------
@@ -772,6 +814,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     def _parse_text_expression(self):
 
         expression_text = self.text_editor.toPlainText().strip()
+
         if not expression_text:
             self.clear()
             return
@@ -780,11 +823,27 @@ class FilterExpressionEditor(QtWidgets.QWidget):
             expression = parse_filter_expression(
                 expression_text
             )
-            self.filters._validate_expression(expression)
+
+            validate_filter_expression(
+                expression,
+                self.filters,
+            )
+
             self.set_expression(expression)
+
+            self._add_expression_history(expression_text)
+
             self._notify_changed()
 
+            self.validation_label.setText(
+                "✓ Valid expression"
+            )
+
         except (ValueError, TypeError) as exc:
+
+            self.validation_label.setText(
+                f"⚠ {exc}"
+            )
 
             QtWidgets.QMessageBox.warning(
                 self,
@@ -917,7 +976,231 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         except (ValueError, TypeError) as exc:
 
             return False, str(exc)
+    
+    # ---------------------------------------------------------
+    # History
+    # ---------------------------------------------------------
+    
+    def _history_selected(self, expression):
 
+        self.history_popup.hide()
+
+        if not expression:
+            return
+
+        self.text_editor.setPlainText(expression)
+
+        # Move cursor to the end.
+        cursor = self.text_editor.textCursor()
+        cursor.movePosition(
+            QtGui.QTextCursor.MoveOperation.End
+        )
+        self.text_editor.setTextCursor(cursor)
+
+        # Automatically rebuild the expression.
+        self._parse_text_expression()
+
+        self.text_editor.setFocus()
+        
+    def _show_history(self):
+
+        if not self._expression_history:
+            return
+
+        self.history_popup.clear()
+
+        for expression in self._expression_history:
+            self.history_popup.addItem(expression)
+
+        self.history_popup.setMinimumWidth(
+            max(
+                self.history_button.width(),
+                self.text_editor.width(),
+            )
+        )
+
+        self.history_popup.setMaximumWidth(900)
+        self.history_popup.adjustSize()
+
+        pos = self.history_button.mapToGlobal(
+            QtCore.QPoint(
+                self.history_button.width()
+                - self.history_popup.width(),
+                self.history_button.height(),
+            )
+        )
+
+        self.history_popup.move(pos)
+        self.history_popup.show()
+        self.history_popup.raise_()
+
+        if self.history_popup.count() > 0:
+            self.history_popup.setCurrentRow(0)
+
+        self.history_popup.setFocus()
+    
+    def _add_expression_history(self, expression):
+
+        expression = str(expression or "").strip()
+
+        if not expression:
+            return
+
+        if expression in self._expression_history:
+            self._expression_history.remove(expression)
+
+        self._expression_history.insert(0, expression)
+
+        self._expression_history = (
+            self._expression_history[:self._max_history]
+        )
+
+    def _autocomplete(self):
+
+        cursor = self.text_editor.textCursor()
+
+        text = self.text_editor.toPlainText()
+        pos = cursor.position()
+
+        # Find current token boundaries.
+        start = pos
+
+        while start > 0 and (
+            text[start - 1].isalnum()
+            or text[start - 1] == "_"
+        ):
+            start -= 1
+
+        end = pos
+
+        while end < len(text) and (
+            text[end].isalnum()
+            or text[end] == "_"
+        ):
+            end += 1
+
+        prefix = text[start:pos]
+
+        if not prefix:
+            return
+
+        matches = [
+            f.id
+            for f in self.filters.get_filters()
+            if f.id.lower().startswith(prefix.lower())
+        ]
+
+        if not matches:
+            return
+
+        replacement = matches[0]
+
+        cursor.setPosition(start)
+        cursor.setPosition(
+            end,
+            QtGui.QTextCursor.MoveMode.KeepAnchor
+        )
+        cursor.insertText(replacement)
+
+        self.text_editor.setTextCursor(cursor)
+
+class FilterExpressionHighlighter(QtGui.QSyntaxHighlighter):
+
+    def __init__(self, document, filters, editor=None):
+        super().__init__(document)
+
+        self.filters = filters
+        self.editor = editor
+
+        self.refresh_formats()
+
+    def refresh_formats(self):
+
+        palette = (
+            self.editor.palette()
+            if self.editor is not None
+            else QtWidgets.QApplication.palette()
+        )
+
+        dark = (
+            palette.color(
+                QtGui.QPalette.ColorRole.Window
+            ).lightness() < 128
+        ) or False
+
+        # Keep the rest of your format initialization here.
+
+
+        colors = {
+            "valid": "#80d080" if dark else "#168020",
+            "invalid": "#ff7070" if dark else "#cc2020",
+            "disabled": "#e6c45c" if dark else "#a08000",
+            "operator": "#55b8ff" if dark else "#0066bb",
+            "parenthesis": "#d58aff" if dark else "#8030aa",
+        }
+
+        self.formats = {}
+
+        for key, color in colors.items():
+
+            fmt = QtGui.QTextCharFormat()
+            fmt.setForeground(QtGui.QColor(color))
+
+            if key == "operator":
+                fmt.setFontWeight(
+                    QtGui.QFont.Weight.Bold
+                )
+
+            self.formats[key] = fmt
+
+        self.rehighlight()
+
+    def highlightBlock(self, text):
+
+        # Logical operators
+        for match in re.finditer(r"&&|\|\|", text):
+
+            self.setFormat(
+                match.start(),
+                len(match.group()),
+                self.formats["operator"],
+            )
+
+        # Parentheses
+        for match in re.finditer(r"[()]", text):
+
+            self.setFormat(
+                match.start(),
+                1,
+                self.formats["parenthesis"],
+            )
+
+        # Filter IDs
+        for match in re.finditer(
+            r"[A-Za-z_][A-Za-z0-9_]*",
+            text,
+        ):
+
+            filter_id = match.group()
+
+            node_filter = self.filters.get_filter(
+                filter_id
+            )
+
+            if node_filter is None:
+                fmt = self.formats["invalid"]
+
+            elif not node_filter.enabled:
+                fmt = self.formats["disabled"]
+
+            else:
+                fmt = self.formats["valid"]
+
+            self.setFormat(
+                match.start(),
+                len(filter_id),
+                fmt,
+            )
 
 # '''
 # How the dialog will use it

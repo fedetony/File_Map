@@ -1,5 +1,5 @@
 # class_filter_expression_dialog.py
-
+import re
 
 from PyQt6 import QtCore, QtWidgets
 
@@ -97,7 +97,34 @@ class FilterExpressionDialog(QtWidgets.QDialog):
             expression_group
         )
 
+        self.expression_edit = QtWidgets.QLineEdit()
+
+        self.expression_edit.setPlaceholderText(
+            "Example: f1 && (f2 || f3)"
+        )
+
+        self.build_button = QtWidgets.QPushButton("Build")
+        expression_input = QtWidgets.QHBoxLayout()
+        expression_input.addWidget(self.expression_edit,1)
+
+        expression_input.addWidget(self.build_button)
+
+        expression_layout.addLayout(expression_input)
+
         self.expression_tree = QtWidgets.QTreeWidget()
+
+        self.expression_tree.setHeaderHidden(True)
+        self.expression_tree.setRootIsDecorated(True)
+        self.expression_tree.setItemsExpandable(True)
+        self.expression_tree.setExpandsOnDoubleClick(False)
+
+        self.expression_tree.setEditTriggers(
+            QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+
+        self.expression_tree.setSelectionMode(
+            QtWidgets.QAbstractItemView.SelectionMode.NoSelection
+        )
 
         self.expression_tree.setHeaderLabels(
             ["Expression", "Status"]
@@ -115,36 +142,15 @@ class FilterExpressionDialog(QtWidgets.QDialog):
 
         controls = QtWidgets.QHBoxLayout()
 
-        self.add_and_button = QtWidgets.QPushButton(
-            "Add &&"
+        self.show_tree_checkbox = QtWidgets.QCheckBox(
+            "Show expression tree"
         )
 
-        self.add_or_button = QtWidgets.QPushButton(
-            "Add ||"
-        )
+        self.show_tree_checkbox.setChecked(True)
 
-        self.add_group_button = QtWidgets.QPushButton(
-            "Add Group"
+        self.show_tree_checkbox.toggled.connect(
+            self.expression_tree.setVisible
         )
-
-        self.remove_button = QtWidgets.QPushButton(
-            "Remove"
-        )
-
-        self.move_up_button = QtWidgets.QPushButton(
-            "↑"
-        )
-
-        self.move_down_button = QtWidgets.QPushButton(
-            "↓"
-        )
-
-        controls.addWidget(self.add_and_button)
-        controls.addWidget(self.add_or_button)
-        controls.addWidget(self.add_group_button)
-        controls.addWidget(self.remove_button)
-        controls.addWidget(self.move_up_button)
-        controls.addWidget(self.move_down_button)
 
         expression_layout.addLayout(controls)
 
@@ -193,32 +199,16 @@ class FilterExpressionDialog(QtWidgets.QDialog):
 
     def _connect_signals(self):
 
+        self.build_button.clicked.connect(
+            self._build_expression_from_input
+        )
+
+        self.expression_edit.returnPressed.connect(
+            self._build_expression_from_input
+        )
+
         self.add_filter_button.clicked.connect(
             self._add_selected_filter
-        )
-
-        self.add_and_button.clicked.connect(
-            lambda: self._add_operator("AND")
-        )
-
-        self.add_or_button.clicked.connect(
-            lambda: self._add_operator("OR")
-        )
-
-        self.add_group_button.clicked.connect(
-            self._add_group
-        )
-
-        self.remove_button.clicked.connect(
-            self._remove_selected
-        )
-
-        self.move_up_button.clicked.connect(
-            lambda: self._move_selected(-1)
-        )
-
-        self.move_down_button.clicked.connect(
-            lambda: self._move_selected(1)
         )
 
         self.clear_button.clicked.connect(
@@ -268,6 +258,10 @@ class FilterExpressionDialog(QtWidgets.QDialog):
     # ---------------------------------------------------------
 
     def _load_expression(self):
+        if self.expression is not None:
+            self.expression_edit.setText(
+                self._expression_to_text(self.expression)
+        )
 
         self._refresh_filter_list()
 
@@ -683,3 +677,188 @@ class FilterExpressionDialog(QtWidgets.QDialog):
             return None
 
         return self.result_expression
+    
+
+    def _parse_expression(self, text):
+        """
+        Parse a filter expression into FilterNode, AndNode and OrNode.
+
+        Precedence:
+            && before ||
+            parentheses override precedence.
+        """
+
+        token_pattern = re.compile(
+            r"\s*(\&\&|\|\||\(|\)|[A-Za-z_][A-Za-z0-9_]*)"
+        )
+
+        tokens = []
+        position = 0
+
+        while position < len(text):
+
+            match = token_pattern.match(text, position)
+
+            if not match:
+                raise ValueError(
+                    f"Invalid character at position {position}: "
+                    f"{text[position]!r}"
+                )
+
+            tokens.append(match.group(1))
+            position = match.end()
+
+        if not tokens:
+            raise ValueError("Expression is empty.")
+
+        index = 0
+
+        def current():
+            return tokens[index] if index < len(tokens) else None
+
+        def consume(expected=None):
+
+            nonlocal index
+
+            token = current()
+
+            if token is None:
+                raise ValueError("Unexpected end of expression.")
+
+            if expected is not None and token != expected:
+                raise ValueError(
+                    f"Expected {expected!r}, got {token!r}"
+                )
+
+            index += 1
+            return token
+
+        def parse_primary():
+
+            token = current()
+
+            if token == "(":
+
+                consume("(")
+
+                node = parse_or()
+
+                if current() != ")":
+                    raise ValueError("Missing closing parenthesis.")
+
+                consume(")")
+
+                return node
+
+            if token in (None, "&&", "||", ")"):
+                raise ValueError(
+                    f"Unexpected token: {token!r}"
+                )
+
+            filter_id = consume()
+
+            if not self.filters.has_filter(filter_id):
+                raise ValueError(
+                    f"Unknown filter: {filter_id!r}"
+                )
+
+            return FilterNode(filter_id)
+
+        def parse_and():
+
+            children = [parse_primary()]
+
+            while current() == "&&":
+
+                consume("&&")
+                children.append(parse_primary())
+
+            if len(children) == 1:
+                return children[0]
+
+            return AndNode(children)
+
+        def parse_or():
+
+            children = [parse_and()]
+
+            while current() == "||":
+
+                consume("||")
+                children.append(parse_and())
+
+            if len(children) == 1:
+                return children[0]
+
+            return OrNode(children)
+
+        result = parse_or()
+
+        if index != len(tokens):
+            raise ValueError(
+                f"Unexpected token: {current()!r}"
+            )
+
+        return result
+    
+
+    def _build_expression_from_input(self):
+
+        text = self.expression_edit.text().strip()
+
+        try:
+
+            expression = self._parse_expression(text)
+
+            self.expression_tree.clear()
+
+            root = self._expression_to_item(expression)
+
+            if root:
+                self.expression_tree.addTopLevelItem(root)
+                root.setExpanded(True)
+
+            self.result_expression = expression
+
+            self._update_message()
+
+            return True
+
+        except (ValueError, TypeError) as exc:
+
+            self.message_label.setText(
+                f"⚠ {exc}"
+            )
+
+            self.expression_tree.clear()
+
+            return False
+        
+    
+    def _expression_to_text(self, expression):
+
+        if isinstance(expression, FilterNode):
+            return expression.filter_id
+
+        if isinstance(expression, AndNode):
+            return " && ".join(
+                self._expression_to_text(child)
+                if isinstance(child, FilterNode)
+                else f"({self._expression_to_text(child)})"
+                for child in expression.children
+            )
+
+        if isinstance(expression, OrNode):
+            return " || ".join(
+                self._expression_to_text(child)
+                if isinstance(child, FilterNode)
+                else f"({self._expression_to_text(child)})"
+                for child in expression.children
+            )
+
+        raise TypeError(
+            f"Unknown expression: {type(expression).__name__}"
+        )
+
+
+
