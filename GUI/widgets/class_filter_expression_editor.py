@@ -239,6 +239,9 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     """
 
     expressionChanged = QtCore.pyqtSignal(object)
+    clearHistory = QtCore.pyqtSignal()
+    showAvailableFilters = QtCore.pyqtSignal(bool)
+    showExporter = QtCore.pyqtSignal(bool)
 
     def __init__(
         self,
@@ -252,6 +255,8 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self.expression = expression
         self._expression_history = []
         self._max_history = 50
+        self.show_available_filters=False
+        self.show_exporter = False
         
         self._build_ui()
         self.history_popup = OptionPopup(
@@ -277,9 +282,14 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
         input_layout = QtWidgets.QHBoxLayout()
 
-        self.expression_label = QtWidgets.QLabel(
-            "Filter expression:"
+        self.show_filters_button = QtWidgets.QToolButton()
+        self.show_filters_button.setText("Filters")
+        self.show_filters_button.setToolTip(
+            "Manage Available filters"
         )
+
+        self.expression_label = QtWidgets.QLabel(
+            "Filter expression:")
 
         self.text_editor = QtWidgets.QPlainTextEdit()
 
@@ -295,18 +305,30 @@ class FilterExpressionEditor(QtWidgets.QWidget):
             self,
         )
 
-        self.parse_button = QtWidgets.QPushButton("Build")
+        #self.parse_button = QtWidgets.QPushButton("Build")
+        self.parse_button = QtWidgets.QToolButton()
+        self.parse_button.setText("Build")
+        self.parse_button.setToolTip(
+            "Build filter expression"
+        )
 
         self.history_button = QtWidgets.QToolButton()
         self.history_button.setText("History")
         self.history_button.setToolTip(
             "Load a previous expression"
         )
+        self.exporter_button = QtWidgets.QToolButton()
+        self.exporter_button.setText("Export")
+        self.exporter_button.setToolTip(
+            "Export/Import filters and history"
+        )
 
+        input_layout.addWidget(self.show_filters_button)
         input_layout.addWidget(self.expression_label)
         input_layout.addWidget(self.text_editor, 1)
         input_layout.addWidget(self.parse_button)
         input_layout.addWidget(self.history_button)
+        input_layout.addWidget(self.exporter_button)
 
         layout.addLayout(input_layout)
 
@@ -328,16 +350,17 @@ class FilterExpressionEditor(QtWidgets.QWidget):
             "Show tree"
         )
 
-        self.show_tree_checkbox.setChecked(True)
+        self.show_tree_checkbox.setChecked(False)
+        validation_layout.addWidget(self.validation_label,1)
 
-        validation_layout.addWidget(
-            self.validation_label,
-            1,
+        validation_layout.addWidget(self.show_tree_checkbox)
+        
+        self.clear_history_button = QtWidgets.QToolButton()
+        self.clear_history_button.setText("Clear")
+        self.clear_history_button.setToolTip(
+            "Clear history"
         )
-
-        validation_layout.addWidget(
-            self.show_tree_checkbox
-        )
+        validation_layout.addWidget(self.clear_history_button)
 
         layout.addLayout(validation_layout)
 
@@ -346,21 +369,16 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         # -----------------------------------------------------
 
         self.tree = QtWidgets.QTreeWidget()
-
         self.tree.setHeaderLabels([
             "Expression",
             "Status",
         ])
 
         self.tree.setColumnWidth(0, 350)
-
         self.tree.setAlternatingRowColors(True)
-
         self.tree.setRootIsDecorated(True)
-
         layout.addWidget(self.tree, 1)
-
-        self.tree.setVisible(True)
+        self.tree.setVisible(False)
 
     # ---------------------------------------------------------
     # Signals
@@ -380,6 +398,18 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
         self.history_button.clicked.connect(
             self._show_history
+        )
+
+        self.exporter_button.clicked.connect(
+            self._show_exporter
+        )
+
+        self.show_filters_button.clicked.connect(
+            self._show_available_filters
+        )
+
+        self.clear_history_button.clicked.connect(
+            self._clear_history
         )
 
         self.history_popup.optionSelected.connect(
@@ -549,6 +579,8 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         if kind == "FILTER":
 
             if not self.filters.has_filter(filter_id):
+                
+                return None
                 raise ValueError(
                     f"Unknown filter: {filter_id!r}"
                 )
@@ -1001,9 +1033,21 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self._parse_text_expression()
 
         self.text_editor.setFocus()
-        
-    def _show_history(self):
+    
+    def _show_available_filters(self):
+        self.show_available_filters = not self.show_available_filters
+        self.showAvailableFilters.emit(self.show_available_filters)
+    
+    def _clear_history(self):
+        self._expression_history=[]
+        self.clearHistory.emit()
 
+    def _show_exporter(self):
+        self.show_exporter = not self.show_exporter
+        self.showExporter.emit(self.show_exporter)
+
+
+    def _show_history(self):
         if not self._expression_history:
             return
 

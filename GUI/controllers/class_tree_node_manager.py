@@ -343,6 +343,28 @@ class TreeManager:
 
         return True
     
+    def set_nodes_attribute(self,
+        nodes: list[TreeNode],
+        attribute: str,
+        value) -> int:
+        """
+        Set an attribute on multiple registered nodes.
+
+        Returns the number of successfully updated nodes.
+        """
+
+        updated = 0
+        for node in nodes:
+            if not self.check_node(node):
+                continue
+            if node.id not in self.nodes_by_id:
+                continue
+            if not hasattr(node, attribute):
+                continue
+            setattr(node, attribute, value)
+            updated += 1
+        return updated
+    
     def set_selected_by_id(self, node_id:int, selected:bool):
         node = self.get_node_by_id(node_id)
         self.set_selected( node, selected)
@@ -377,6 +399,15 @@ class TreeManager:
     
     def get_locked_ids(self):
         return [node.id for node in self.get_locked_nodes()]
+    
+    def get_visible_nodes(self):
+        return self.get_nodes_by_attribute("hidden",False)
+
+    def get_placeholder_nodes(self):
+        return self.get_nodes_by_attribute("hidden",None)
+
+    def get_hidden_nodes(self):
+        return self.get_nodes_by_attribute("hidden",True)
     
     def get_node_path_by_id(self, node_id:int,sep: str = "/"):
         node = self.get_node_by_id(node_id)

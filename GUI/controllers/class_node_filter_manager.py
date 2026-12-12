@@ -1,11 +1,25 @@
+# class_node_filter_manager.py
+
+import fnmatch
+import re
+
+from typing import Any
+
+from models.class_filter_data import FilterData
 from dataclasses import dataclass
 from typing import Callable, Any
 from datetime import datetime
-import re
+
 
 from controllers.class_tree_node_manager import TreeNode,TreeManager
 # from controllers.class_filemap_cli_manager import FileMapCliManager
-from models.class_filter_data import FilterData as NodeFilter
+from models.class_filter_data import (
+    FilterData,
+    FILTER_TYPES,
+    SIZE_OPERATORS,
+    DATE_FIELDS,
+    FILTER_DESCRIPTIONS,
+)
 
 def compile_regex(value):
     """
@@ -29,6 +43,10 @@ def compile_regex(value):
     except re.error as eee:
         raise ValueError(f"Invalid regular expression: {eee}")
 
+# ============================================================
+# EXPRESSION NODES
+# ============================================================
+
 @dataclass
 class FilterNode:
     filter_id: str
@@ -41,1082 +59,924 @@ class AndNode:
 class OrNode:
     children: list
 
-FilterExpression = FilterNode | AndNode | OrNode    
+FilterExpression = FilterNode | AndNode | OrNode
+
+# Compatibility with existing widget imports
+NodeFilter = FilterData
+
+
+# ============================================================
+# FIELD RESOLUTION
+# ============================================================
+
+class TreeFieldResolver:
+    """
+    Resolves arbitrary fields from TreeNode and Node.info.
+
+    Supports:
+        name
+        node.name
+        info
+        info.filename
+        info.filepath
+        filepath
+        info.metadata.author
+        info[0]
+        info.0
+        children.0.name
+
+    Does not access databases or trigger lazy loading.
+    """
+
+    _MISSING = object()
+
+    @staticmethod
+    def _tokenize(field):
+        """
+        Convert dotted and bracket notation into path tokens.
+        """
+
+        field = str(field).strip()
+
+        # Convert [0] and ['key'] to dotted notation.
+        field = re.sub(
+            r"\[\s*(['\"]?)(.*?)\1\s*\]",
+            lambda m: "." + m.group(2),
+            field,
+        )
+
+        return [
+            part for part in field.split(".")
+            if part != ""
+        ]
+
+    @classmethod
+    def _read_member(cls, obj, key):
+
+        if isinstance(obj, dict):
+            return obj.get(key, cls._MISSING)
+
+        if isinstance(obj, (list, tuple)):
+
+            try:
+                index = int(key)
+
+                if -len(obj) <= index < len(obj):
+                    return obj[index]
+
+            except (ValueError, TypeError):
+                pass
+
+            return cls._MISSING
+
+        if isinstance(obj, (str, bytes)):
+            return cls._MISSING
+
+        try:
+            return getattr(obj, key)
+        except (AttributeError, TypeError):
+            return cls._MISSING
+
+    @classmethod
+    def resolve(cls, node, field, default=None):
+        """
+        Resolve a field from a TreeNode.
+
+        Unprefixed fields first check TreeNode attributes,
+        then fall back to Node.info.
+        """
+
+        if node is None:
+            return default
+
+        if field is None:
+            return default
+
+        if isinstance(field, str) and field.strip() in ("", "node"):
+            return node
+
+        field = str(field).strip()
+
+        if field.startswith("node."):
+            field = field[5:]
+
+        parts = cls._tokenize(field)
+
+        if not parts:
+            return node
+
+        # Explicit info prefix.
+        if parts[0] == "info":
+            value = node.info
+            parts = parts[1:]
+
+        # Explicit node attributes.
+        elif parts[0] in vars(node):
+            value = node
+        else:
+            # Unprefixed lookup:
+            # 1. TreeNode attribute
+            # 2. Node.info dictionary/object
+            value = cls._read_member(node, parts[0])
+
+            if value is not cls._MISSING:
+                parts = parts[1:]
+            else:
+                value = node.info
+
+        for part in parts:
+
+            if value is None:
+                return default
+
+            value = cls._read_member(value, part)
+
+            if value is cls._MISSING:
+                return default
+
+        if value is cls._MISSING:
+            return default
+
+        return value
+
+    @classmethod
+    def exists(cls, node, field):
+        """
+        Distinguish a missing field from a field containing None.
+        """
+
+        marker = object()
+
+        return cls.resolve(
+            node,
+            field,
+            default=marker,
+        ) is not marker
+
+    @classmethod
+    def all_values(cls, node, include_nested=True):
+        """
+        Return available node and info values.
+
+        Nested dictionary values are represented using
+        dotted field paths.
+        """
+
+        result = {}
+
+        def flatten(prefix, value):
+
+            result[prefix] = value
+
+            if not include_nested:
+                return
+
+            if isinstance(value, dict):
+
+                for key, child in value.items():
+                    flatten(
+                        f"{prefix}.{key}",
+                        child,
+                    )
+
+            elif isinstance(value, (list, tuple)):
+
+                for index, child in enumerate(value):
+                    flatten(
+                        f"{prefix}.{index}",
+                        child,
+                    )
+
+        for key, value in vars(node).items():
+
+            if key == "children":
+                continue
+
+            if key == "info" and isinstance(value, dict):
+
+                result["info"] = value
+
+                for info_key, info_value in value.items():
+                    flatten(
+                        f"info.{info_key}",
+                        info_value,
+                    )
+
+            else:
+                flatten(key, value)
+
+        return result
+
+
+# ============================================================
+# FILTER OPERATORS
+# ============================================================
+
+class FilterOperators:
+
+    @staticmethod
+    def compare(actual, operator, expected):
+
+        op = str(operator).lower()
+
+        if op in ("exists", "is_not_none"):
+            return actual is not None
+
+        if op in ("not_exists", "is_none"):
+            return actual is None
+
+        if actual is None:
+            return False
+
+        if op in ("contains", "like"):
+            return str(expected).casefold() in str(actual).casefold()
+
+        if op == "not_contains":
+            return str(expected).casefold() not in str(actual).casefold()
+
+        if op == "startswith":
+            return str(actual).casefold().startswith(
+                str(expected).casefold()
+            )
+
+        if op == "endswith":
+            return str(actual).casefold().endswith(
+                str(expected).casefold()
+            )
+
+        if op == "wildcard":
+            return fnmatch.fnmatch(
+                str(actual).casefold(),
+                str(expected).casefold()
+            )
+
+        if op == "regex":
+            return bool(re.search(str(expected), str(actual), re.I))
+
+        if op == "equals":
+            return actual == expected
+
+        if op == "not_equals":
+            return actual != expected
+
+        if op in ("gt", "greater_than"):
+            return actual > expected
+
+        if op in ("gte", "greater_equal"):
+            return actual >= expected
+
+        if op in ("lt", "less_than"):
+            return actual < expected
+
+        if op in ("lte", "less_equal"):
+            return actual <= expected
+
+        if op == "in":
+            return actual in expected
+
+        if op == "not_in":
+            return actual not in expected
+
+        if op == "is_true":
+            return bool(actual)
+
+        if op == "is_false":
+            return not bool(actual)
+
+        raise ValueError(f"Unknown filter operator: {operator}")
+
+
+# ============================================================
+# NODE FILTER MANAGER
+# ============================================================
+
 
 class NodeFilterManager:
+    """
+    Manages filter definitions and logical expressions.
+
+    Independent of TreeManager, TreeNode and database access.
+
+    Predicate creation is delegated to TreeFilterHelper.
+    """
 
     def __init__(self):
-        self._filters: dict[str, NodeFilter] = {}
-        self._expression: FilterExpression | None = None
+        self.filters = {}
+        self.expression = None
 
-    # ---------------------------------------------------------
-    # Add
-    # ---------------------------------------------------------
+    def __iter__(self):
+        return iter(self.filters.values())
 
-    def add_filter(self, *args, **kwargs) -> NodeFilter:
-        """
-        Add a filter.
+    def __len__(self):
+        return len(self.filters)
 
-        Supported forms:
+    # --------------------------------------------------------
+    # FILTER MANAGEMENT
+    # --------------------------------------------------------
 
-            add_filter(filter_data)
+    def add_filter(self, filter_data):
 
-            add_filter(
-                id="f1",
-                name="My filter",
-                filter_type="name_contains",
-                value="hello",
-                predicate=my_predicate,
-            )
+        if not isinstance(filter_data, FilterData):
+            raise TypeError("Expected FilterData.")
 
-            add_filter(
-                "f1",
-                "My filter",
-                "hello",
-                my_predicate,
-            )
-        """
+        if not filter_data.id:
+            raise ValueError("Filter ID cannot be empty.")
 
-        # -----------------------------------------------------
-        # Existing FilterData instance
-        # -----------------------------------------------------
-
-        if len(args) == 1 and isinstance(args[0], NodeFilter):
-            if kwargs:
-                raise TypeError(
-                    "Cannot combine FilterData with keyword arguments."
-                )
-            node_filter = args[0]
-
-        # -----------------------------------------------------
-        # Construct FilterData from arguments
-        # -----------------------------------------------------
-
-        else:
-
-            if args:
-                names = [
-                    "id",
-                    "name",
-                    "value",
-                    "predicate",
-                    "enabled",
-                    "description",
-                    "validator",
-                ]
-
-                if len(args) > len(names):
-                    raise TypeError("Too many positional arguments.")
-
-                for name, value in zip(names, args):
-                    if name in kwargs:
-                        raise TypeError(
-                            f"Multiple values for argument {name!r}."
-                        )
-                    kwargs[name] = value
-            node_filter = NodeFilter(**kwargs)
-
-        # -----------------------------------------------------
-        # Validate and register
-        # -----------------------------------------------------
-
-        if node_filter.id in self._filters:
+        if filter_data.id in self.filters:
             raise ValueError(
-                f"Filter id already exists: {node_filter.id}"
+                f"Filter ID already exists: {filter_data.id}"
             )
 
-        self._filters[node_filter.id] = node_filter
+        self.filters[filter_data.id] = filter_data
 
-        return node_filter
+    def get_filter(self, filter_id):
+        return self.filters.get(filter_id)
 
-    # ---------------------------------------------------------
-    # Remove
-    # ---------------------------------------------------------
+    def get_filters(self):
+        return list(self.filters.values())
 
-    def remove_filter(self, id: str) -> bool:
-        """
-        Remove a filter by ID.
+    def has_filter(self, filter_id):
+        return filter_id in self.filters
 
-        Returns:
-            True if the filter existed and was removed.
-            False if the ID didn't exist.
-        """
-        if id not in self._filters:
-            return False
+    def remove_filter(self, filter_id):
 
-        del self._filters[id]
-        return True
+        removed = self.filters.pop(filter_id, None)
 
-    def remove_all(self):
-        """Remove all filters."""
-        self._filters.clear()
+        if removed is not None:
+            # Remove references to deleted filters.
+            self.expression = self._remove_expression_filter(
+                self.expression,
+                filter_id,
+            )
 
-    # ---------------------------------------------------------
-    # Get
-    # ---------------------------------------------------------
+        return removed
 
-    def get_filter(self, id: str) -> NodeFilter | None:
-        """Get a filter by ID."""
-        return self._filters.get(id)
+    def set_id(self, old_id, new_id):
 
-    def get_filter_by_name(self, name: str) -> NodeFilter | None:
-        """Get the first filter having the specified name."""
-        for node_filter in self._filters.values():
-            if node_filter.name == name:
-                return node_filter
+        if old_id not in self.filters:
+            raise ValueError(f"Unknown filter: {old_id}")
 
-        return None
+        if not new_id:
+            raise ValueError("Filter ID cannot be empty.")
 
-    def get_filters(self) -> list[NodeFilter]:
-        """Return all filters."""
-        return list(self._filters.values())
+        if new_id != old_id and new_id in self.filters:
+            raise ValueError(
+                f"Filter already exists: {new_id}"
+            )
 
-    def get_filter_ids(self) -> list[str]:
-        """Return all filter IDs."""
-        return list(self._filters.keys())
+        if old_id == new_id:
+            return
 
-    # ---------------------------------------------------------
-    # Exists
-    # ---------------------------------------------------------
+        item = self.filters.pop(old_id)
+        item.id = new_id
+        self.filters[new_id] = item
 
-    def has_filter(self, id: str) -> bool:
-        """Check whether a filter ID exists."""
-        return id in self._filters
+        self.expression = self._replace_expression_filter_id(
+            self.expression,
+            old_id,
+            new_id,
+        )
 
-    # ---------------------------------------------------------
-    # ID
-    # ---------------------------------------------------------
+    def clear(self):
+        self.filters.clear()
+        self.expression = None
 
-    def set_id(self, old_id: str, new_id: str) -> bool:
-        """
-        Change a filter ID.
+    # --------------------------------------------------------
+    # EXPRESSION MANAGEMENT
+    # --------------------------------------------------------
 
-        The filter object itself is updated as well.
+    def clear_expression(self):
+        self.expression = None
 
-        Returns:
-            True if successful.
-            False if old_id doesn't exist.
-        """
-        if old_id not in self._filters:
-            return False
+    def set_expression(self, expression):
 
-        if new_id in self._filters:
-            raise ValueError(f"Filter id already exists: {new_id}")
+        if expression is not None:
+            self._validate_expression(expression)
 
-        node_filter = self._filters.pop(old_id)
-        node_filter.id = new_id
-        self._filters[new_id] = node_filter
+        self.expression = expression
 
-        return True
+    def get_expression(self):
+        return self.expression
 
-    # ---------------------------------------------------------
-    # Name
-    # ---------------------------------------------------------
+    # --------------------------------------------------------
+    # EXPRESSION VALIDATION
+    # --------------------------------------------------------
 
-    def set_name(self, id: str, name: str) -> bool:
-        """Change the display name of a filter."""
-        node_filter = self.get_filter(id)
-        if node_filter is None:
-            return False
+    def _validate_expression(self, expression):
 
-        node_filter.name = name
-        return True
-
-    # ---------------------------------------------------------
-    # Value
-    # ---------------------------------------------------------
-    def set_value(self, id: str, value: Any) -> bool:
-        """Change the value of a filter."""
-        node_filter = self.get_filter(id)
-
-        if node_filter is None:
-            return False
-
-        node_filter.set_value(value)
-        return True
-
-
-    def get_value(self, id: str) -> Any:
-        """Get the current value of a filter."""
-        node_filter = self.get_filter(id)
-        if node_filter is None:
-            return None
-
-        return node_filter.value
-
-    # ---------------------------------------------------------
-    # Enabled
-    # ---------------------------------------------------------
-
-    def set_enabled(self, id: str, enabled: bool) -> bool:
-        """Enable or disable a filter."""
-        node_filter = self.get_filter(id)
-        if node_filter is None:
-            return False
-        node_filter.enabled = enabled
-        return True
-
-    def enable(self, id: str) -> bool:
-        return self.set_enabled(id, True)
-
-    def disable(self, id: str) -> bool:
-        return self.set_enabled(id, False)
-
-    def is_enabled(self, id: str) -> bool:
-        node_filter = self.get_filter(id)
-        if node_filter is None:
-            return False
-        return node_filter.enabled
-    
-    def enable_all(self,enable=True):
-        filters=self.get_filters()
-        for a_filter in filters:
-            a_filter.enabled = enable
-
-    # ---------------------------------------------------------
-    # Matching
-    # ---------------------------------------------------------
-    def matches(self, node:TreeNode) -> bool:
-        """
-        Return True when the node passes all enabled filters.
-        """
-        if self._expression is None:
-            return True
-
-        return self._matches_expression(node, self._expression)
-
-    def visible(self, node:TreeNode) -> bool:
-        """
-        Alias for matches().
-        """
-        return self.matches(node) 
-    
-    # =========================================================
-    # EVALUATION
-    # =========================================================
-
-    def _matches_expression(self, node:TreeNode, expression):
         if isinstance(expression, FilterNode):
 
-            node_filter = self.get_filter(expression.filter_id)
+            if expression.filter_id not in self.filters:
+                raise ValueError(
+                    f"Unknown filter ID: {expression.filter_id}"
+                )
+
+            return True
+
+        if isinstance(expression, (AndNode, OrNode)):
+
+            if not expression.children:
+                raise ValueError("Empty logical expression.")
+
+            for child in expression.children:
+                self._validate_expression(child)
+
+            return True
+
+        raise TypeError(
+            f"Invalid expression node: "
+            f"{type(expression).__name__}"
+        )
+
+    # --------------------------------------------------------
+    # EXPRESSION MODIFICATION
+    # --------------------------------------------------------
+
+    def _replace_expression_filter_id(
+        self, expression, old_id, new_id
+    ):
+
+        if expression is None:
+            return None
+
+        if isinstance(expression, FilterNode):
+
+            if expression.filter_id == old_id:
+                return FilterNode(new_id)
+
+            return expression
+
+        if isinstance(expression, (AndNode, OrNode)):
+
+            children = [
+                self._replace_expression_filter_id(
+                    child, old_id, new_id
+                )
+                for child in expression.children
+            ]
+
+            if isinstance(expression, AndNode):
+                return AndNode(children)
+
+            return OrNode(children)
+
+        raise TypeError("Invalid expression.")
+
+    def _remove_expression_filter(self, expression, filter_id):
+
+        if expression is None:
+            return None
+
+        if isinstance(expression, FilterNode):
+
+            if expression.filter_id == filter_id:
+                return None
+
+            return expression
+
+        if isinstance(expression, (AndNode, OrNode)):
+
+            children = []
+
+            for child in expression.children:
+
+                updated = self._remove_expression_filter(
+                    child, filter_id
+                )
+
+                if updated is not None:
+                    children.append(updated)
+
+            if not children:
+                return None
+
+            if len(children) == 1:
+                return children[0]
+
+            if isinstance(expression, AndNode):
+                return AndNode(children)
+
+            return OrNode(children)
+
+        raise TypeError("Invalid expression.")
+
+    # --------------------------------------------------------
+    # MATCHING
+    # --------------------------------------------------------
+
+    def _matches_expression(self, node, expression):
+
+        if expression is None:
+            return True
+
+        if isinstance(expression, FilterNode):
+
+            node_filter = self.get_filter(
+                expression.filter_id
+            )
+
             if node_filter is None:
                 return False
 
             return node_filter.matches(node)
 
         if isinstance(expression, AndNode):
+
             return all(
                 self._matches_expression(node, child)
                 for child in expression.children
             )
 
         if isinstance(expression, OrNode):
+
             return any(
                 self._matches_expression(node, child)
                 for child in expression.children
             )
 
-        raise TypeError(
-            f"Unknown filter expression type: "
-            f"{type(expression).__name__}"
+        raise TypeError("Invalid expression.")
+
+    def matches(self, node):
+
+        return self._matches_expression(
+            node,
+            self.expression,
         )
 
+    # --------------------------------------------------------
+    # SERIALIZATION
+    # --------------------------------------------------------
 
-    # =========================================================
-    # EXPRESSION
-    # =========================================================
-    def set_expression(self, expression: FilterExpression | None ):
-        self._validate_expression(expression)
-        self._expression = expression
+    def to_dict(self):
 
-    def get_expression(self):
-        return self._expression
-
-    def clear_expression(self):
-        self._expression = None
-    
-    def _validate_expression(self, expression:FilterExpression | None ):
-        if expression is None:
-            return
-
-        if isinstance(expression, FilterNode):
-            if not self.has_filter(expression.filter_id):
-                raise ValueError(
-                    f"Unknown filter ID: "
-                    f"{expression.filter_id!r}"
-                )
-            return
-
-        if isinstance(expression, (AndNode, OrNode)):
-            if not expression.children:
-                raise ValueError(
-                    "Expression node has no children."
-                )
-            for child in expression.children:
-                self._validate_expression(child)
-            return
-
-        raise TypeError(
-            f"Unknown filter expression type: "
-            f"{type(expression).__name__}"
-        )
-
-# Usage:
-# filters = NodeFilterManager()
-
-# filters.add_filter(
-#     name="Show Hidden Files",
-#     value=False,
-#     predicate=lambda node, value:
-#         value or not (
-#             node.i_am == "dir" and
-#             node.name.startswith(".")
-#         )
-# )
-
-class TreeFilterHelper:
-    """
-    Filtering helper for TreeManager / TreeNode.
-
-    This class provides predefined filters for common TreeNode
-    properties and allows arbitrary custom filters.
-
-    Qt-independent.
-    """
-    _DATE_FIELDS = {
-        "dt_data_created",
-        "dt_data_modified",
-        "dt_file_created",
-        "dt_file_modified",
-        "dt_file_accessed",
-    }
-
-    #def __init__(self, fmap:FileMapCliManager, tree_manager:TreeManager, filter_manager=None, log_callback=None):
-    def __init__(
-            self,
-            fmap=None,
-            tree_manager=None,
-            filter_manager=None,
-            log_callback=None,
-        ):
-        self.fmap = fmap
-        self.tree_manager = tree_manager
-        self._fields_cache={}
-
-        if not log_callback:
-            self.log_callback=print
-        else:
-            self.log_callback=log_callback
-
-        if filter_manager is None:
-            filter_manager = NodeFilterManager()
-
-        self.filters = filter_manager
-
-        self._register_default_filters()
-
-    # =========================================================
-    # DEFAULT FILTERS
-    # =========================================================
-
-    def _register_default_filters(self):
-        """Register the standard TreeNode filters."""
-        self._predicate_map = {
-            "size": self._filter_size,
-            "name": self._filter_name_contains,
-            "name_contains": self._filter_name_contains,
-            "name_startswith": self._filter_name_starts_with,
-            "name_endswith": self._filter_name_ends_with,
-            "name_regex": self._filter_name_regex,
-            "path_contains": self._filter_path_contains,
-            "path_regex": self._filter_path_regex,
-            "extension": self._filter_extension,
-            "hidden_folders": self._filter_hidden,
-            "date": self._filter_date,
-            "type": self._filter_type,
-        }
-        self._validator_map = {
-            "name_regex": self._validate_regex,
-            "path_regex": self._validate_regex,
+        return {
+            "filters": {
+                key: item.to_dict()
+                for key, item in self.filters.items()
+            }
         }
 
-        # self.filters.add_filter(
-        #     id="show_hidden",
-        #     name="Show Hidden Files",
-        #     value=True,
-        #     predicate=self._filter_hidden,
-        # )
+    def load_dict(self, data, helper=None):
+        """
+        Restore filter definitions.
 
-        # self.filters.add_filter(
-        #     id="name_contains",
-        #     name="Name Contains",
-        #     value="",
-        #     predicate=self._filter_name_contains,
-        # )
+        Runtime predicates are reconstructed by the helper.
+        Existing filters are replaced only after successful loading.
+        """
 
-        # self.filters.add_filter(
-        #     id="name_starts_with",
-        #     name="Name Starts With",
-        #     value="",
-        #     predicate=self._filter_name_starts_with,
-        # )
+        if not isinstance(data, dict):
+            raise TypeError("Invalid filter configuration.")
 
-        # self.filters.add_filter(
-        #     id="name_ends_with",
-        #     name="Name Ends With",
-        #     value="",
-        #     predicate=self._filter_name_ends_with,
-        # )
+        definitions = data.get("filters", data)
 
-        # self.filters.add_filter(
-        #     id="path_contains",
-        #     name="Path Contains",
-        #     value="",
-        #     predicate=self._filter_path_contains,
-        # )
+        if not isinstance(definitions, dict):
+            raise ValueError("Invalid filter definitions.")
 
-        # self.filters.add_filter(
-        #     id="extension",
-        #     name="Extension",
-        #     value="",
-        #     predicate=self._filter_extension,
-        # )
+        restored = {}
 
-        # self.filters.add_filter(
-        #     id="size",
-        #     name="Size",
-        #     value=None,
-        #     predicate=self._filter_size,
-        # )
+        for filter_id, definition in definitions.items():
 
-        # self.filters.add_filter(
-        #     id="date",
-        #     name="Date",
-        #     value=None,
-        #     predicate=self._filter_date,
-        # )
+            item = FilterData.from_dict(definition)
 
-        # self.filters.add_filter(
-        #     id="type",
-        #     name="Type",
-        #     value="",
-        #     predicate=self._filter_type,
-        # )
+            if item.id != filter_id:
+                raise ValueError("Filter ID mismatch.")
 
-        # self.filters.add_filter(
-        #     id="name_regex",
-        #     name="Name Matches Regex",
-        #     value="",
-        #     predicate=self._filter_name_regex,
-        #     validator=self._validate_regex,
-        # )
+            if helper is not None:
+                item.predicate = helper.get_predicate(
+                    item.filter_type
+                )
 
-        # self.filters.add_filter(
-        #     id="path_regex",
-        #     name="Path Matches Regex",
-        #     value="",
-        #     predicate=self._filter_path_regex,
-        #     validator=self._validate_regex,
-        # )
+            restored[filter_id] = item
 
-    def build_filter(
-        self,
-        id,
-        name,
-        filter_type: str,
-        value,
-        description="",
-    ) -> bool:
+        self.filters = restored
 
-        predicate = self._predicate_map.get(filter_type)
-
-        if predicate is None:
-            self.log_callback(
-                f"Adding Filter: Unknown filter type: {filter_type!r}"
-            )
-            return False
-
-        validator = self._validator_map.get(filter_type)
-
-        try:
-            self.filters.add_filter(
-                id=id,
-                name=name,
-                filter_type=filter_type,
-                value=value,
-                predicate=predicate,
-                enabled=True,
-                description=description,
-                validator=validator,
-            )
-
-            return True
-
-        except ValueError as eee:
-            self.log_callback(f"Adding Filter: {eee}")
-            return False
-
-    def get_predicate(self, filter_type):
-        predicate = self._predicate_map.get(filter_type)
-
-        if predicate is None:
-            raise ValueError(
-                f"Unknown filter type: {filter_type!r}"
-            )
-        return predicate
-
-    def get_validator(self, filter_type):
-        return self._validator_map.get(filter_type)
+        # Old expression references may no longer be valid.
+        self.expression = None
     
     def get_filter_types(self):
-        return dict(self._predicate_map)
+        """Return all supported filter types."""
+        return list(FILTER_TYPES)
 
-    def remove_filter(self, id) -> bool:
-        """Remove a filter"""
-        return self.filters.remove_filter(id)
+    def get_used_filter_types(self):
+        """Return filter types currently registered."""
+        return sorted({
+            item.filter_type
+            for item in self.filters.values()
+            if item.filter_type
+        })
+
+
+# ============================================================
+# TREE FILTER HELPER
+# ============================================================
+class TreeFilterHelper:
+
+    OPERATORS = {
+        "contains",
+        "not_contains",
+        "equals",
+        "not_equals",
+        "startswith",
+        "endswith",
+        "glob",
+        "regex",
+        "gt",
+        "gte",
+        "lt",
+        "lte",
+        "is_empty",
+        "is_not_empty",
+    }
+
+    def __init__(
+        self,
+        fmap=None,
+        tree_manager=None,
+        filter_manager=None,
+    ):
+        self.fmap = fmap
+        self.tree_manager = tree_manager
+
+        self.filters = (
+            filter_manager
+            if filter_manager is not None
+            else NodeFilterManager()
+        )
+
+        self.resolver = TreeFieldResolver()
+
+        # Original visibility state before filtering.
+        self._visibility_baseline = {}
+
+        # Track whether filters are currently applied.
+        self._active = False
+
+    # ---------------------------------------------------------
+    # FILTER TYPE ACCESS
+    # ---------------------------------------------------------
+
+    def get_filter_types(self):
+        return self.filters.get_filter_types()
     
-    def remove_all_filters(self) -> bool:
-        """Remove a filter"""
-        return self.filters.remove_all()
 
-    # =========================================================
-    # BASIC HELPERS
-    # =========================================================
+    def get_predicate(self, filter_data):
 
-    @staticmethod
-    def _text(value) -> str:
-        if value is None:
-            return ""
+        if filter_data.filter_type != "field":
+            raise ValueError(
+                f"Unsupported filter type: {filter_data.filter_type}"
+            )
 
-        return str(value)
+        field = filter_data.field
+        operator = filter_data.operator
 
-    @staticmethod
-    def _normalize_text(value) -> str:
-        return TreeFilterHelper._text(value).casefold()
+        if not field:
+            raise ValueError("Filter field cannot be empty.")
 
-    # =========================================================
-    # HIDDEN
-    # =========================================================
+        if operator not in self.OPERATORS:
+            raise ValueError(
+                f"Unsupported operator: {operator}"
+            )
 
-    @staticmethod
-    def _filter_hidden(node:TreeNode, show_hidden):
-        """
-        show_hidden=True:
-            everything is allowed.
-
-        show_hidden=False:
-            names beginning with '.' are hidden.
-        """
-
-        if show_hidden:
-            return True
-
-        return not str(node.name).startswith(".")
-
-    # =========================================================
-    # NAME
-    # =========================================================
-
-    @staticmethod
-    def _filter_name_contains(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        return (
-            TreeFilterHelper._normalize_text(value)
-            in TreeFilterHelper._normalize_text(node.name)
-        )
-
-    @staticmethod
-    def _filter_name_starts_with(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        return TreeFilterHelper._normalize_text(
-            node.name
-        ).startswith(
-            TreeFilterHelper._normalize_text(value)
-        )
-
-    @staticmethod
-    def _filter_name_ends_with(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        return TreeFilterHelper._normalize_text(
-            node.name
-        ).endswith(
-            TreeFilterHelper._normalize_text(value)
-        )
-
-    # =========================================================
-    # PATH
-    # =========================================================
-
-    @staticmethod
-    def _filter_path_contains(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        return (
-            TreeFilterHelper._normalize_text(value)
-            in TreeFilterHelper._normalize_text(node.path)
-        )
-
-    # =========================================================
-    # EXTENSION
-    # =========================================================
-
-    @staticmethod
-    def _filter_extension(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        if node.i_am != "file":
-            return True
-        
-        filename = TreeFilterHelper._text(node.name)
-
-        extension = ""
-
-        if "." in filename:
-            extension = filename.rsplit(".", 1)[1]
-
-        extension = extension.casefold()
-
-        if isinstance(value, (list, tuple, set)):
-            wanted_extensions = {
-                TreeFilterHelper._text(x)
-                .strip()
-                .lstrip(".")
-                .casefold()
-                for x in value
+        return lambda node, value: self._match_field(
+            node,
+            {
+                "field": field,
+                "operator": operator,
+                "value": value,
             }
-
-            return extension in wanted_extensions
-
-        wanted = (
-            TreeFilterHelper._text(value)
-            .strip()
-            .lstrip(".")
-            .casefold()
         )
 
-        return extension == wanted
+    # ---------------------------------------------------------
+    # NODE EVALUATION
+    # ---------------------------------------------------------
 
-
-    # =========================================================
-    # TYPE
-    # =========================================================
-
-    @staticmethod
-    def _filter_type(node:TreeNode, value):
-
-        if not value:
-            return True
-
-        return TreeFilterHelper._normalize_text(
-            node.i_am
-        ) == TreeFilterHelper._normalize_text(value)
-
-    # =========================================================
-    # REGEX
-    # =========================================================
-    def _validate_regex(self, value):
-        try:
-            return compile_regex(value)
-        except ValueError as eee:
-            self.log_callback(f"Regex Error: {eee}")
-            raise ValueError(eee)
-            return None
-
-    def _filter_name_regex(self, node:TreeNode, pattern:re.Pattern):
-        """
-        Filter node names using a regular expression.
-
-        Empty pattern = filter disabled logically, so everything passes.
-        Invalid regex = False.
-        """
-        if not pattern:
-            return True
-
-        if isinstance(pattern, str):
-            pattern = compile_regex(pattern)
-
-        if pattern is None:
-            return True
-
-        return pattern.search(str(node.name)) is not None
-
-
-    def _filter_path_regex(self, node:TreeNode, pattern:re.Pattern):
-        """
-        Filter node paths using a regular expression.
-
-        Empty pattern = filter disabled logically, so everything passes.
-        Invalid regex = False.
-        """
-
-        if not pattern:
-            return True
-
-        if isinstance(pattern, str):
-            pattern = compile_regex(pattern)
-
-        if pattern is None:
-            return True
-
-        return pattern.search(str(node.path or "")) is not None
-
-
-    # =========================================================
-    # SIZE
-    # =========================================================
-
-    @staticmethod
-    def _filter_size(node:TreeNode, value):
-        """
-        value can be:
-
-            None
-            100
-            (">", 100)
-            (">=", 100)
-            ("<", 100)
-            ("<=", 100)
-            ("==", 100)
-            ("!=", 100)
-        """
-
-        if value is None:
-            return True
-
-        if node.size is None:
-            return False
-
-        if isinstance(value, tuple):
-            operator, target = value
-        else:
-            operator = "=="
-            target = value
-
-        try:
-            size = float(node.size)
-            target = float(target)
-        except (TypeError, ValueError):
-            return False
-
-        return TreeFilterHelper._compare(
-            size,
-            operator,
-            target,
-        )
-
-    # =========================================================
-    # NODE DATA / FIELD RESOLUTION
-    # =========================================================
-
-    def _get_node_value(self, node, field):
-        """
-        Get a logical field value from a TreeNode.
-
-        Resolution order:
-
-            1. Direct TreeNode attribute
-            2. node.info as a dictionary
-            3. Database-backed node.info using db/map field definitions
-
-        Returns:
-            The field value, or None if unavailable.
-        """
-
+    def matches(self, node):
         if node is None:
-            return None
-
-        # -----------------------------------------------------
-        # Direct TreeNode attribute
-        # -----------------------------------------------------
-
-        if hasattr(node, field):
-            value = getattr(node, field)
-
-            if value is not None:
-                return value
-
-        # -----------------------------------------------------
-        # node.info as dictionary
-        #
-        # Useful for Explorer nodes.
-        # -----------------------------------------------------
-
-        info = getattr(node, "info", None)
-
-        if isinstance(info, dict):
-            if field in info:
-                return info[field]
-
-        # -----------------------------------------------------
-        # Database-backed positional info
-        #
-        # Only attempt this when the node actually belongs
-        # to a database/map.
-        # -----------------------------------------------------
-
-        if (
-            getattr(node, "db", None)
-            and getattr(node, "map", None)
-            and info
-        ):
-            fields = self._get_database_fields(node)
-
-            if field in fields:
-                index = fields.index(field)
-
-                if index < len(info):
-                    return info[index]
-
-        return None
-    
-    def _get_database_fields(self, node:TreeNode):
-        """
-        Return database field names for a database-backed node.
-
-        The TreeFilterHelper can optionally use this to interpret
-        positional node.info data.
-        """
-
-        if not node:
-            return []
-
-        if node.i_am != "file":
-            return []
-
-        if not node.db or not node.map:
-            return []
-
-        cache_key = (node.db, node.map)
-
-        if cache_key in self._fields_cache:
-            return self._fields_cache[cache_key]
-
-        try:
-            fm = self.fmap.cma.get_file_map(node.db)
-            if not fm:
-                self._fields_cache[cache_key] = []
-                return []
-            fields = fm.db.get_column_list_of_table(node.map)
-
-        except Exception as eee:
-            self.log_callback(
-                f"Getting database fields: {eee}"
-            )
-            fields = []
-
-        self._fields_cache[cache_key] = fields
-
-        return fields
-
-
-    # =========================================================
-    # DATE
-    # =========================================================
-    def _validate_date_filter(self, value):
-        try:
-            field, operator, target = value
-        except (TypeError, ValueError):
-            raise ValueError(
-                "Date filter must be "
-                "(field, operator, value)"
-            )
-
-        if field not in self._DATE_FIELDS:
-            raise ValueError(
-                f"Unknown date field: {field!r}"
-            )
-
-        if operator not in {
-            "==", "!=", ">", ">=", "<", "<="
-        }:
-            raise ValueError(
-                f"Invalid date operator: {operator!r}"
-            )
-
-        target = self._parse_datetime(target)
-
-        if target is None:
-            raise ValueError(
-                f"Invalid date value: {target!r}"
-            )
-
-        return field, operator, target
-
-    def _filter_date(self, node, value):
-        """
-        Date filter.
-
-        value:
-
-            ("dt_file_modified", ">", datetime)
-            ("dt_file_created", ">=", datetime)
-            ("dt_file_accessed", "<", datetime)
-            ("dt_data_created", "==", datetime)
-            ("dt_data_modified", "!=", datetime)
-        """
-
-        if value is None:
-            return True
-
-        try:
-            field, operator, target = value
-        except (TypeError, ValueError):
             return False
 
-        node_value = self._get_node_value(node, field)
-
-        if node_value is None:
-            return False
-
-        node_value = self._parse_datetime(node_value)
-
-        if node_value is None:
-            return False
-
-        target = self._parse_datetime(target)
-
-        if target is None:
-            return False
-
-        return self._compare(
-            node_value,
-            operator,
-            target,
-        )
-
-    # =========================================================
-    # COMPARISON
-    # =========================================================
-    @staticmethod
-    def _compare(value, operator, target):
-
-        if operator == "==":
-            return value == target
-
-        if operator == "!=":
-            return value != target
-
-        if operator == ">":
-            return value > target
-
-        if operator == ">=":
-            return value >= target
-
-        if operator == "<":
-            return value < target
-
-        if operator == "<=":
-            return value <= target
-
-        return False
-
-    # =========================================================
-    # DATE EXTRACTION
-    # =========================================================
-    @staticmethod
-    def _parse_datetime(value):
-        if isinstance(value, datetime):
-            return value
-
-        if value is None:
-            return None
-
-        try:
-            return datetime.fromisoformat(str(value))
-        except (TypeError, ValueError):
-            return None
-
-
-    def _get_node_date(self, node):
-        """
-        Get the most appropriate date from a node.
-
-        Supports both Explorer and database-backed nodes.
-        """
-
-        for field in (
-            "date",
-            "datetime",
-            "modified",
-            "mtime",
-            "date_modified",
-        ):
-            value = self._get_node_value(node, field)
-
-            if value is None:
-                continue
-
-            value = self._parse_datetime(value)
-
-            if value is not None:
-                return value
-
-        return None
-
-    
-    # =========================================================
-    # NODE FILTERING
-    # =========================================================
-
-    def matches(self, node:TreeNode):
-        """Return True if the node passes all active filters."""
         return self.filters.matches(node)
 
-    def visible(self, node):
-        """Alias for matches()."""
-        return self.matches(node)
+    def apply(self, node, recursive=True):
 
-    # =========================================================
-    # TREE OPERATIONS
-    # =========================================================
+        if node is None:
+            return False
 
-    def filter_nodes(self, nodes)->list[TreeNode]:
+        matched = self.matches(node)
+
+        self._update_visibility(node, matched)
+
+        if recursive:
+            for child in node.children:
+                self.apply(child, recursive=True)
+
+        return matched
+
+    # ---------------------------------------------------------
+    # BASELINE
+    # ---------------------------------------------------------
+
+    def _remember_visibility(self, node):
+
+        if node.id not in self._visibility_baseline:
+            self._visibility_baseline[node.id] = node.hidden
+
+    # ---------------------------------------------------------
+    # VISIBILITY
+    # ---------------------------------------------------------
+
+    def _update_visibility(self, node, matched):
+
+        if node.hidden is None:
+            return
+
+        self._remember_visibility(node)
+
+        original = self._visibility_baseline[node.id]
+
+        # A filter may hide a node.
+        # A successful match restores its original visibility.
+        value = True if not matched else original
+
+        self.tree_manager.set_node_attribute(
+            node.id,
+            "hidden",
+            value,
+        )
+
+    # ---------------------------------------------------------
+    # APPLY
+    # ---------------------------------------------------------
+
+    def apply_all(self):
         """
-        Filter an iterable of TreeNodes.
+        Apply active filters to all currently loaded nodes.
 
-        Returns a list.
+        Does not trigger lazy loading.
+        Does not expand nodes.
+        Does not modify locked or selected.
         """
 
-        return [
-            node
-            for node in nodes
-            if self.matches(node)
-        ]
+        if self.tree_manager is None:
+            raise RuntimeError("TreeManager is required.")
 
-    def filter_selection(self, nodes:list[TreeNode]=None):
+        nodes = list(self.tree_manager.get_loaded_nodes())
+
+        # No expression means restore previous visibility.
+        if self.filters.get_expression() is None:
+            self.clear()
+            return {}
+
+        self._active = True
+
+        results = {}
+
+        for node in nodes:
+
+            # Remember original visibility before filtering.
+            self._remember_visibility(node)
+
+            # Evaluate the node.
+            matched = self.matches(node)
+
+            results[node.id] = matched
+
+            # Placeholder nodes are not modified.
+            if node.hidden is None:
+                continue
+
+            # Keep directories visible for extension filters.
+            # More generally, filter definitions can decide
+            # whether a particular node type is applicable.
+            if node.i_am == "dir":
+                continue
+
+            self.tree_manager.set_node_attribute(
+                node.id,
+                "hidden",
+                not matched,
+            )
+
+        return results
+
+    # ---------------------------------------------------------
+    # PUBLIC APPLY
+    # ---------------------------------------------------------
+
+    def apply_filters(self):
+        return self.apply_all()
+
+    # ---------------------------------------------------------
+    # CLEAR
+    # ---------------------------------------------------------
+
+    def clear(self):
         """
-        Return selected nodes that also pass the filters.
+        Restore original visibility states.
 
-        If nodes is None, obtain nodes from the TreeManager.
+        Does not modify locked or selected.
         """
-        if nodes is None:
-            nodes = self._get_selected_nodes()
 
-        return [
-            node
-            for node in nodes
-            if node.selected and self.matches(node)
-        ]
+        if self.tree_manager is None:
+            return
 
-    def filter_selected(self, nodes:list[TreeNode]=None):
-        """Alias for filter_selection()."""
-        return self.filter_selection(nodes)
+        for node in list(self.tree_manager.get_loaded_nodes()):
 
-    def _get_selected_nodes(self):
+            if node.id not in self._visibility_baseline:
+                continue
+
+            self.tree_manager.set_node_attribute(
+                node.id,
+                "hidden",
+                self._visibility_baseline[node.id],
+            )
+
+        self._visibility_baseline.clear()
+        self._active = False
+
+    # ---------------------------------------------------------
+    # REAPPLY
+    # ---------------------------------------------------------
+
+    def reapply(self):
         """
-        Get all selected nodes from the TreeManager.
+        Reapply after expression changes or lazy loading.
         """
-        return self.tree_manager.get_selected_nodes()
+
+        if not self._active:
+            return {}
+
+        return self.apply_all()
+    
+
+    def _match_field(self, node, config):
+
+        field = config["field"]
+        operator = config["operator"]
+        target = config.get("value")
+
+        actual = self.resolver.resolve(node, field)
+
+        if operator == "is_empty":
+            return actual is None or actual == ""
+
+        if operator == "is_not_empty":
+            return actual is not None and actual != ""
+
+        if actual is None:
+            return operator == "not_equals"
+
+        actual_text = str(actual)
+        target_text = str(target)
+
+        if operator == "contains":
+            return target_text.casefold() in actual_text.casefold()
+
+        if operator == "not_contains":
+            return target_text.casefold() not in actual_text.casefold()
+
+        if operator == "equals":
+            return actual_text.casefold() == target_text.casefold()
+
+        if operator == "not_equals":
+            return actual_text.casefold() != target_text.casefold()
+
+        if operator == "startswith":
+            return actual_text.casefold().startswith(target_text.casefold())
+
+        if operator == "endswith":
+            return actual_text.casefold().endswith(target_text.casefold())
+
+        if operator == "glob":
+            import fnmatch
+            return fnmatch.fnmatchcase(
+                actual_text.casefold(),
+                target_text.casefold(),
+            )
+
+        if operator == "regex":
+            import re
+            return re.search(
+                target_text,
+                actual_text,
+                re.IGNORECASE,
+            ) is not None
+
+        if operator in ("gt", "gte", "lt", "lte"):
+
+            try:
+                actual_number = float(actual)
+                target_number = float(target)
+            except (TypeError, ValueError):
+                return False
+
+            comparisons = {
+                "gt": actual_number > target_number,
+                "gte": actual_number >= target_number,
+                "lt": actual_number < target_number,
+                "lte": actual_number <= target_number,
+            }
+
+            return comparisons[operator]
+
+        raise ValueError(f"Unknown operator: {operator}")
+    
