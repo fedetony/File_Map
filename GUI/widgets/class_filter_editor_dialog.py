@@ -12,68 +12,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from PyQt6 import QtCore, QtWidgets
+from PyQt6.QtGui import QStandardItemModel
 
 from models.class_filter_data import *
-from class_file_manipulate import FileManipulate
-FM=FileManipulate()
-get_size_str_formatted=FM.get_size_str_formatted
+from widgets.class_filter_value_widget import FilterValueWidget, FM
 
-from class_sql_search_query import (
-    SQLSearchGenerator, 
-    ALLOWED_OPERATIONS,
-    ALLOWED_DICT,
-    ALLOWED_OPERATORS_DICT,
-    )
-SQLG=SQLSearchGenerator()
 
-to_bytes=SQLG.to_bytes
-
-NODE_FIELD_NAMES=[
-            "name",
-            "i_am",
-            "path",
-            "size",
-            "itempath",
-            "info.filepath",
-            "info.filename",
-            "info.md5",
-            "info.size",
-            "info.dt_file_created",
-            "info.dt_file_accessed",
-            "info.dt_file_modified",
-            "db",
-            "map",
-            "mount",
-            "serial",
-            "quantity",
-            "id",
-            "db_id",
-        ]
-
-# Import your existing filter implementation.
-from controllers.class_node_filter_manager import (
-    NodeFilter,
-    NodeFilterManager,
-    FilterNode,
-    AndNode,
-    OrNode,
-    FilterExpression,
-    TreeFilterHelper,
-)
 # ============================================================
 # LOGGING
 # ============================================================
 
 logger = logging.getLogger("TreeFilterWidget")
 
-
 # ============================================================
 # EXPRESSION HISTORY ENTRY
 # ============================================================
-
 @dataclass
 class ExpressionHistoryEntry:
-
     expression: str
     valid: bool = True
     message: str = ""
@@ -141,7 +96,7 @@ class FilterEditorDialog(QtWidgets.QDialog):
         super().__init__(parent)
 
         self.definition = definition
-
+        self.parent_widget = parent
         self.filter_types = filter_types or []
 
         self.setWindowTitle(
@@ -171,6 +126,9 @@ class FilterEditorDialog(QtWidgets.QDialog):
 
         self.id_edit = QtWidgets.QLineEdit()
         self.id_edit.setPlaceholderText("e.g. filename_txt")
+        unique_id = self._get_unique_id()
+        if unique_id:
+            self.id_edit.setText(unique_id)
 
         self.name_edit = QtWidgets.QLineEdit()
         self.name_edit.setPlaceholderText(
@@ -190,9 +148,18 @@ class FilterEditorDialog(QtWidgets.QDialog):
         for label, operator in self.OPERATORS.items():
             self.operator_combo.addItem(label, operator)
 
-        self.value_edit = QtWidgets.QLineEdit()
-        self.value_edit.setPlaceholderText(
-            "e.g. *Tree* or *.txt"
+        # Initially disable operators not allowed for "name"
+        self._update_allowed_operators()
+
+        self.value_edit = FilterValueWidget(FILTER_FIELD_TYPES,
+                                            NODE_TYPES,
+                                            NO_VALUE_OPERATORS)
+
+        self.value_edit.set_field(
+            self.field_edit.currentText()
+        )
+        self.value_edit.set_operator(
+            self.operator_combo.currentData()
         )
 
         self.description_edit = QtWidgets.QLineEdit()
@@ -257,6 +224,18 @@ class FilterEditorDialog(QtWidgets.QDialog):
             self._update_value_enabled
         )
 
+        self.field_edit.currentTextChanged.connect(
+            self._field_changed
+        )
+
+        self.operator_combo.currentIndexChanged.connect(
+            self._operator_changed
+        )
+
+        self.value_edit.valueChanged.connect(
+            self._value_changed
+        )
+
     # --------------------------------------------------
     # LOAD
     # --------------------------------------------------
@@ -287,15 +266,75 @@ class FilterEditorDialog(QtWidgets.QDialog):
         if index >= 0:
             self.operator_combo.setCurrentIndex(index)
 
-        # Value
-        value = definition.value
-
-        self.value_edit.setText(
-            "" if value is None else str(value)
-        )
+        # Value        
+        self.value_edit.set_value(definition.value)
 
         self._update_help()
         self._update_value_enabled()
+    # --------------------------------------------------
+    # VALUE
+    # --------------------------------------------------
+    def _update_allowed_operators(self):
+
+        field = self.field_edit.currentText().strip()
+        # Resolve field type
+        field_type = FILTER_FIELD_TYPES.get(field)
+
+        allowed = FILTER_ALLOWED_OPERATORS.get(
+            field_type, set()
+        )
+
+        model = self.operator_combo.model()
+        current_operator = self.operator_combo.currentData()
+
+        first_allowed_index = -1
+        current_allowed = False
+
+        for index in range(self.operator_combo.count()):
+            item = model.item(index)
+            operator = self.operator_combo.itemData(index)
+            is_allowed = operator in allowed
+
+            # Enable/disable operator
+            item.setEnabled(is_allowed)
+
+            if is_allowed and first_allowed_index < 0:
+                first_allowed_index = index
+
+            if operator == current_operator:
+                current_allowed = is_allowed
+
+        # If current operator is no longer allowed,
+        # select the first allowed operator.
+        if not current_allowed:
+
+            if first_allowed_index >= 0:
+                self.operator_combo.setCurrentIndex(
+                    first_allowed_index
+                )
+            else:
+                self.operator_combo.setCurrentIndex(-1)
+
+    def _field_changed(self, field):
+        self._update_allowed_operators()
+        try:
+            self.value_edit.set_field(field)
+        except ValueError as eee:
+            logger.error(eee)
+            self.value_edit.set_field(NODE_FIELD_NAMES[0])
+        self._update_value_enabled()
+
+    def _operator_changed(self):
+        self.value_edit.set_operator(
+            self.operator_combo.currentData()
+        )
+
+    def _value_changed(self):
+        valid, message = self.value_edit.validate()
+        if valid:
+            self.error_label.clear()
+        else:
+            self.error_label.setText(message)
 
     # --------------------------------------------------
     # HELP
@@ -345,7 +384,6 @@ class FilterEditorDialog(QtWidgets.QDialog):
         field = self.field_edit.currentText().strip()
 
         operator = self.operator_combo.currentData()
-        value = self.value_edit.text().strip()
 
         if not filter_id:
             return False, "Filter ID cannot be empty."
@@ -356,32 +394,32 @@ class FilterEditorDialog(QtWidgets.QDialog):
         ):
             return False, "Invalid filter ID."
 
-        if not name:
-            return False, "Filter name cannot be empty."
-
         if not field:
             return False, "Node field cannot be empty."
 
         if not operator:
             return False, "Select an operator."
+        
+        field_type = FILTER_FIELD_TYPES.get(field)
+        allowed = FILTER_ALLOWED_OPERATORS.get(
+            field_type, set()
+        )
 
-        if operator not in ("is_empty", "is_not_empty"):
-            if not value:
-                return False, "Filter value cannot be empty."
+        if operator not in allowed:
+            return False, (
+                f"Operator '{operator}' is not allowed "
+                f"for field '{field}'."
+            )
 
-        if operator == "regex" and value:
+        valid, message = self.value_edit.validate()
 
-            try:
-                re.compile(value, re.IGNORECASE)
-            except re.error as exc:
-                return False, f"Invalid regular expression: {exc}"
-
-        if operator in ("gt", "gte", "lt", "lte"):
-
-            try:
-                float(value)
-            except ValueError:
-                return False, "Numeric comparisons require a number."
+        if not valid:
+            return False, message
+        
+        if not name:    
+            name = self._get_default_name()
+            self.name_edit.setText(name)
+            return False, "Filter name cannot be empty."
 
         return True, ""
 
@@ -403,8 +441,45 @@ class FilterEditorDialog(QtWidgets.QDialog):
     # --------------------------------------------------
     # RESULT
     # --------------------------------------------------
+    def _get_unique_id(self):
+        list_id=[]
+        unique_id=None
+        if self.parent_widget:
+            for node_filter in self.parent_widget.filters.get_filters():
+                list_id.append(node_filter.id)
+            index=1
+            unique_id=f"f{index}"
+            while unique_id in list_id:
+                index+=1
+                unique_id=f"f{index}"
+        return unique_id
+        
+    def _get_default_name(self):       
+        
+        name = self.name_edit.text().strip()
+        if name: 
+            return name
+        
+        field = self.field_edit.currentText().strip()
+        field_type = FILTER_FIELD_TYPES.get(field)
+        operator = self.operator_combo.currentData()
 
-        # --------------------------------------------------
+        valid, _ = self.value_edit.validate()
+
+        if not valid:
+            return name
+        
+        value=self.value_edit.value()
+        if field_type == "size":
+            try:
+                value = FM.get_size_str_formatted(int(value)).strip()
+            except:
+                pass
+        
+        return f"{field} {operator} {value}"
+            
+            
+    # --------------------------------------------------
     # RESULT
     # --------------------------------------------------
 
@@ -422,7 +497,7 @@ class FilterEditorDialog(QtWidgets.QDialog):
             filter_type="field",
             field=self.field_edit.currentText().strip(),
             operator=self.operator_combo.currentData(),
-            value=self.value_edit.text().strip(),
+            value=self.value_edit.value(),
             enabled=self.enabled_check.isChecked(),
             description=self.description_edit.text().strip(),
         )
@@ -439,208 +514,6 @@ class FilterDefinition:
     value: Any
     description: str = ""
     enabled: bool = True
-
-class FilterValueDialog(QtWidgets.QDialog):
-
-    def __init__(
-        self,
-        operation,
-        operator,
-        value=None,
-        parent=None
-    ):
-        super().__init__(parent)
-
-        self.operation = operation
-        self.operator = operator
-        self.value = value
-
-        self.setWindowTitle(f"Configure {operation}")
-        self.setMinimumWidth(360)
-
-        self._build_ui()
-        self._load_value()
-
-    def _build_ui(self):
-
-        layout = QtWidgets.QFormLayout(self)
-
-        # ---------------------------------------------
-        # ID
-        # ---------------------------------------------
-
-        if self.operation == "id":
-
-            self.value_widget = QtWidgets.QSpinBox()
-            self.value_widget.setRange(0, 2147483647)
-
-            layout.addRow("ID:", self.value_widget)
-
-        # ---------------------------------------------
-        # SIZE
-        # ---------------------------------------------
-
-        elif self.operation == "size":
-
-            self.value_widget = QtWidgets.QDoubleSpinBox()
-            self.value_widget.setRange(0, 1e15)
-            self.value_widget.setDecimals(2)
-
-            self.unit_combo = QtWidgets.QComboBox()
-            self.unit_combo.addItems([
-                "bytes",
-                "kb",
-                "mb",
-                "gb",
-                "tb",
-            ])
-
-            row = QtWidgets.QHBoxLayout()
-            row.addWidget(self.value_widget)
-            row.addWidget(self.unit_combo)
-
-            layout.addRow("File size:", row)
-
-        # ---------------------------------------------
-        # DATES
-        # ---------------------------------------------
-
-        elif self.operation.startswith("dt_"):
-
-            self.value_widget = QtWidgets.QDateTimeEdit()
-            self.value_widget.setCalendarPopup(True)
-
-            self.value_widget.setDisplayFormat(
-                "yyyy-MM-dd HH:mm:ss"
-            )
-
-            self.value_widget.setDateTime(
-                QtCore.QDateTime.currentDateTime()
-            )
-
-            layout.addRow("Date/time:", self.value_widget)
-
-        # ---------------------------------------------
-        # TEXT
-        # ---------------------------------------------
-
-        else:
-
-            self.value_widget = QtWidgets.QLineEdit()
-
-            self.value_widget.setPlaceholderText(
-                "Enter filter value..."
-            )
-
-            layout.addRow("Value:", self.value_widget)
-
-        # ---------------------------------------------
-        # BUTTONS
-        # ---------------------------------------------
-
-        buttons = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok |
-            QtWidgets.QDialogButtonBox.StandardButton.Cancel
-        )
-
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-
-        layout.addRow(buttons)
-
-    # ---------------------------------------------
-    # LOAD EXISTING VALUE
-    # ---------------------------------------------
-
-    def _load_value(self):
-
-        if self.value is None:
-            return
-
-        # SIZE
-        if self.operation == "size":
-
-            if isinstance(self.value, str):
-
-                number, unit = (
-                    SQLG.separate_file_size_value_and_unit(
-                        self.value
-                    )
-                )
-
-                if number is not None:
-                    self.value_widget.setValue(number)
-
-                if unit:
-                    index = self.unit_combo.findText(
-                        unit.lower()
-                    )
-
-                    if index >= 0:
-                        self.unit_combo.setCurrentIndex(index)
-
-            elif isinstance(self.value, (int, float)):
-
-                self.value_widget.setValue(float(self.value))
-
-        # DATE
-        elif self.operation.startswith("dt_"):
-
-            if isinstance(self.value, str):
-
-                parsed = QtCore.QDateTime.fromString(
-                    self.value,
-                    QtCore.Qt.DateFormat.ISODate
-                )
-
-                if parsed.isValid():
-                    self.value_widget.setDateTime(parsed)
-
-            elif isinstance(self.value, (datetime,)):
-
-                self.value_widget.setDateTime(
-                    QtCore.QDateTime(
-                        self.value
-                    )
-                )
-
-        # ID
-        elif self.operation == "id":
-
-            try:
-                self.value_widget.setValue(int(self.value))
-            except (TypeError, ValueError):
-                pass
-
-        # TEXT
-        else:
-
-            self.value_widget.setText(str(self.value))
-
-    # ---------------------------------------------
-    # RETURN VALUE
-    # ---------------------------------------------
-
-    def get_value(self):
-
-        if self.operation == "size":
-
-            number = self.value_widget.value()
-            unit = self.unit_combo.currentText()
-
-            return f"{number:g}{unit}"
-
-        if self.operation.startswith("dt_"):
-
-            return self.value_widget.dateTime().toString(
-                QtCore.Qt.DateFormat.ISODate
-            )
-
-        if self.operation == "id":
-
-            return str(self.value_widget.value())
-
-        return self.value_widget.text().strip()
     
 class TreeNodeFieldResolver:
 

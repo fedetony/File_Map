@@ -23,6 +23,11 @@ from widgets.class_export_widget import ExportWidget
 
 from controllers.class_tree_node_manager import (TreeManager)
 
+# # filtering
+# from widgets.class_filter_widget import TreeFilterWidget
+# from models.class_filter_provider import DefaultFilterProvider, FilterProvider
+
+
 class ExplorerTreeWidget(QWidget):
 
     nodeClicked = pyqtSignal(TreeNode)
@@ -45,6 +50,7 @@ class ExplorerTreeWidget(QWidget):
         self.config = config
         self.provider = config.provider
         self.action_provider = config.action_provider
+        self.filter_provider = config.filter_provider
         self._current_nodes = []
         self.user_typing=False
         self._build_manager()
@@ -635,6 +641,40 @@ class ExplorerTreeWidget(QWidget):
                     return extra_columns[extra_index].title
 
         return super().headerData(section, orientation, role)
+    
+    # # --------------------------------------------------
+    # # Filters
+    # # --------------------------------------------------
+
+    # def setup_filter_widget(self):
+
+    #     if not self.config.show_filter:
+    #         return
+
+    #     self.filter_widget = TreeFilterWidget(
+    #         filter_manager=self.filter_manager,
+    #         filter_helper=self.filter_helper,
+    #         fmap=self.fmap,
+    #         tree_manager=self.tree_manager,
+    #         parent=self
+    #     )
+
+    # def apply_filters(self, filters):
+
+    #     self.config.filter_provider.apply_filter(
+    #         filters,
+    #         self.tree_manager
+    #     )
+
+    #     self.tree_view.update()
+
+    # def clear_filters(self):
+
+    #     self.config.filter_provider.clear_filter(
+    #         self.tree_manager
+    #     )
+
+    #     self.tree_view.update()
 
 
         

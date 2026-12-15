@@ -10,6 +10,7 @@ from models.class_style_provider import (
 from models.class_enums_definitions import SelectionByTypeMode, SelectionMode, CheckBoxMode
 from models.class_action_provider import (DefaultFileActionProvider)
 from models.class_lazy_loader import LazyLoaderProvider
+from models.class_filter_provider import FilterProvider
 
 @dataclass
 class ExplorerConfig:
@@ -20,6 +21,9 @@ class ExplorerConfig:
     show_path_edit: bool = True
     show_context_menu: bool = True
     show_label: bool = True
+    show_filter: bool = True
+    # filtering
+    filter_provider: FilterProvider | None = None
     # selection
     selection_by_type_mode: SelectionByTypeMode = (SelectionByTypeMode.ANY)
     checkbox_mode: CheckBoxMode = (CheckBoxMode.CHECKBOX)
