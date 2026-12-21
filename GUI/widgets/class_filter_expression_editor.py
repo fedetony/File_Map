@@ -10,7 +10,7 @@ from controllers.class_node_filter_manager import (
     OrNode,
 )
 
-from widgets.class_explorer_tree_widget import OptionPopup
+from widgets.class_optionpopup_widget import OptionPopup
 
 LOGICAL_OPERATORS = [
     "&&",
@@ -274,7 +274,12 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     def _build_ui(self):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
+
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Minimum
+        )
 
         # -----------------------------------------------------
         # Expression input
@@ -377,7 +382,22 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self.tree.setColumnWidth(0, 350)
         self.tree.setAlternatingRowColors(True)
         self.tree.setRootIsDecorated(True)
+
+        # Don't allow the tree to impose a large minimum height
+        self.tree.setMinimumHeight(0)
+
+        self.tree.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Expanding
+        )
+
         layout.addWidget(self.tree, 1)
+
+        layout.setStretch(0, 0)  # Expression input
+        layout.setStretch(1, 0)  # Validation
+        layout.setStretch(2, 1)  # Tree
+
+        # Initially hidden
         self.tree.setVisible(False)
 
     # ---------------------------------------------------------
@@ -387,13 +407,13 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     def _connect_signals(self):
 
         self.parse_button.clicked.connect(
-            self._parse_text_expression
+            self.parse_text_expression
         )
 
         self.text_editor.installEventFilter(self)
 
         self.show_tree_checkbox.toggled.connect(
-            self.tree.setVisible
+            self._toggle_expression_tree
         )
 
         self.history_button.clicked.connect(
@@ -442,7 +462,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
                     QtCore.Qt.Key.Key_Enter,
                 ):
 
-                    self._parse_text_expression()
+                    self.parse_text_expression()
                     return True
 
         return super().eventFilter(obj, event)
@@ -843,7 +863,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     # ---------------------------------------------------------
     # Text editor
     # ---------------------------------------------------------
-    def _parse_text_expression(self):
+    def parse_text_expression(self):
 
         expression_text = self.text_editor.toPlainText().strip()
 
@@ -1030,7 +1050,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self.text_editor.setTextCursor(cursor)
 
         # Automatically rebuild the expression.
-        self._parse_text_expression()
+        self.parse_text_expression()
 
         self.text_editor.setFocus()
     
@@ -1046,6 +1066,13 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self.show_exporter = not self.show_exporter
         self.showExporter.emit(self.show_exporter)
 
+    def _toggle_expression_tree(self, checked):
+        self.tree.setVisible(checked)
+        self.tree.setMinimumHeight(100 if checked else 0)
+        self.layout().activate()
+        self.updateGeometry()
+        if self.parentWidget():
+            self.parentWidget().updateGeometry()
 
     def _show_history(self):
         if not self._expression_history:

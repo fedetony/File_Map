@@ -308,7 +308,8 @@ class BrowseFileActionProvider(TreeActionProvider):
                         count = self._expand_tree(child,count)
                 elif node.i_am == "file" and self.mode =="dirs":
                     node.hidden = self.hide_files
-            
+            if hasattr(self.parent_widget,"filter_service_apply"):
+                self.parent_widget.filter_service_apply()
             
         return count
     
@@ -327,6 +328,8 @@ class BrowseFileActionProvider(TreeActionProvider):
                 self.parent_widget.collapse_node(node)
                 for child in node.children:
                     self._collapse_tree(child)
+            if hasattr(self.parent_widget,"filter_service_apply"):
+                self.parent_widget.filter_service_apply()
     
     def _select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True, count=0):
         "Expand all nodes under the node"

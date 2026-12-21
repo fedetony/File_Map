@@ -139,6 +139,9 @@ class TreeStyleProvider:
         
         if node.i_exist:
             return NodeVisualState.EXIST
+        
+        if node.hidden:
+            return NodeVisualState.HIDDEN
 
         return NodeVisualState.NORMAL
 
@@ -266,6 +269,8 @@ class DefaultTreeStyle(TreeStyleProvider):
                     return QColor(50,120,255)
             else:
                 if state == NodeVisualState.LOCKED:
+                    return QColor("orange")
+                if state == NodeVisualState.HIDDEN:
                     return QColor("gray")
 
         if role == Qt.ItemDataRole.FontRole: 
@@ -353,6 +358,13 @@ class DBSelectionTreeStyle(TreeStyleProvider):
                     return QColor("#6F8F7A")   # muted green-gray
                 else:
                     return QColor("#8A8F98")   # neutral gray
+            
+            # HIDDEN
+            if state == NodeVisualState.HIDDEN:
+                if node.i_exist:
+                    return QColor("#A6ADB5")  # muted blue-gray
+                else:
+                    return QColor("#C4C8CE")  # soft neutral gray
 
             # Selected
             if state == NodeVisualState.SELECTED:
@@ -523,7 +535,10 @@ class RepDupTreeStyle(TreeStyleProvider):
                 return QColor("#32B4DB") if node.i_exist else QColor("#60A5FA")
 
             if state == NodeVisualState.LOCKED:
-                return QColor("#6F8F7A") if node.i_exist else QColor("#8A8F98")
+                return QColor("#6F8F7A") if node.i_exist else QColor("#8585B5")
+
+            if state == NodeVisualState.HIDDEN:
+                return QColor("#A6C4AE") if node.i_exist else QColor("#B8B8D9")
 
             # # Unreviewed items get a subtle amber text color
             # if node.id not in self.reviewed_ids:

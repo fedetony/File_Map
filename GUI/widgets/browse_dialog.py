@@ -162,6 +162,10 @@ class BrowseDialogSetter:
 
         config.checkbox_mode = CheckBoxMode.CHECKBOX
         config.selection_mode = SelectionMode.MULTI
+        if mode == "files":
+            config.visibility_mode = VisibilityMode.VISIBLE
+        elif mode == "dirs":
+            config.visibility_mode = VisibilityMode.NON_VISIBLE
         # You must pass lazy_loader, providers and styles in agreement to Mode selection
         lazy_class = DatabaseLazyLoader()
         lazy_class.set_filemap(self.fmap)
@@ -803,12 +807,25 @@ class BrowseDialog(QtWidgets.QDialog):
             ap.hide_all_files(tm,self.hide_files)
         self.set_nodes_hidden_in_treeview(tm.root)
         self._configure_export_widget()
-        
-    def set_nodes_hidden_in_treeview(self,node:TreeNode):
+    
+    def is_node_visibly_hidden(self, node: TreeNode) -> bool:
+        if self.config.visibility_mode == VisibilityMode.VISIBLE:
+            return False
+        if self.config.visibility_mode == VisibilityMode.NON_VISIBLE:
+            return node.hidden is not False
+
+        return False
+
+    def set_nodes_hidden_in_treeview(self, node: TreeNode):
         index = self.br_tree.model.get_index_from_node(node)
         if index.isValid():
+            hidden = self.br_tree.model.is_node_visibly_hidden(node)
             self.br_tree.tree.setRowHidden(
-                index.row(), index.parent(), node.hidden)
+                index.row(),
+                index.parent(),
+                hidden
+            )
+
         for ch_node in node.children:
             self.set_nodes_hidden_in_treeview(ch_node)
     

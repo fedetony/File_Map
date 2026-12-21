@@ -117,6 +117,7 @@ class SelectionDialogSetter:
         config.selection_by_type_mode = SelectionByTypeMode.FILES_DIRS_ONLY
         config.checkbox_mode = CheckBoxMode.CHECKBOX
         config.selection_mode = SelectionMode.MULTI
+        config.visibility_mode = VisibilityMode.VISIBLE
         # You must pass lazy_loader, providers and styles in agreement to Mode selection
         lazy_class = DatabaseLazyLoader()
         lazy_class.set_filemap(self.fmap)
@@ -204,6 +205,7 @@ class SelectionDialogSetter:
         config.selection_by_type_mode = SelectionByTypeMode.FILES_DIRS_ONLY
         config.checkbox_mode = CheckBoxMode.CHECKBOX
         config.selection_mode = SelectionMode.MULTI
+        config.visibility_mode = VisibilityMode.VISIBLE
         # You must pass lazy_loader, providers and styles in agreement to Mode selection
         lazy_class = ActiveFELazyLoader()
         lazy_class.set_filemap(self.fmap)

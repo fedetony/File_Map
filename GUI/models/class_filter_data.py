@@ -4,22 +4,6 @@ from typing import Any, Callable
 
 from controllers.class_tree_node_manager import TreeNode
 
-
-FILTER_TYPES = [
-    "name",
-    "name_contains",
-    "name_startswith",
-    "name_endswith",
-    "name_regex",
-    "path_contains",
-    "path_regex",
-    "extension",
-    "hidden_folders",
-    "size",
-    "date",
-    "type",
-]
-
 SIZE_OPERATORS = [
     "==",
     "!=",

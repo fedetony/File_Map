@@ -156,6 +156,40 @@ class TreeManager:
         )
 
     # ---------------------------------------------------
+    # Visible helpers
+    # ---------------------------------------------------
+
+    def has_visible_descendants(self,node:TreeNode):
+        if not self.check_node(node): return
+        for child in node.children:
+            if child.hidden == False:
+                return True
+            for gch in child.children:
+                if self.has_visible_descendants(gch):
+                    return True
+        return False
+    
+    def has_hidden_descendants(self,node:TreeNode):
+        if not self.check_node(node): return
+        for child in node.children:
+            if child.hidden == True:
+                return True
+            for gch in child.children:
+                if self.has_hidden_descendants(gch):
+                    return True
+        return False
+    
+    def has_placeholder_descendants(self,node:TreeNode):
+        if not self.check_node(node): return
+        for child in node.children:
+            if child.hidden == None:
+                return True
+            for gch in child.children:
+                if self.has_placeholder_descendants(gch):
+                    return True
+        return False
+
+    # ---------------------------------------------------
     # selection helpers
     # ---------------------------------------------------
 
@@ -332,6 +366,35 @@ class TreeManager:
                     result.append(node)
         return result
     
+    def get_descendants(self, node:TreeNode, descendants:list[TreeNode]=None)-> list[TreeNode]:
+        if not self.check_node(node): return
+        if descendants is None:
+            descendants=[]
+        for child in node.children:
+            descendants.append(child)
+            self.get_descendants(child, descendants)
+        return descendants
+
+    def get_children_by_attribute(self, node: TreeNode, attribute: str, value) -> list[TreeNode]:
+        node_set = set(self.get_nodes_by_attribute(attribute, value))
+        descendants = self.get_descendants(node)
+        return [
+            child for child in descendants
+            if child in node_set
+        ]
+    
+    def has_descendant_by_attribute(self, node: TreeNode, attribute: str, value) -> bool:
+        if not self.check_node(node):
+            return False
+
+        stack = list(node.children)
+        while stack:
+            current = stack.pop()
+            if getattr(current, attribute, None) == value:
+                return True
+            stack.extend(current.children)
+        return False
+
     def set_node_attribute(self, node_id:int, attribute:str, value):
         node = self.get_node_by_id(node_id)
         if node is None:

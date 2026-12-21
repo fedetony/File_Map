@@ -18,3 +18,8 @@ class SelectionByTypeMode(Enum):
     DATABASE = auto()
     MAP = auto()
     ROOT = auto()
+
+class VisibilityMode(Enum):
+    VISIBLE = auto()
+    NON_VISIBLE = auto()
+

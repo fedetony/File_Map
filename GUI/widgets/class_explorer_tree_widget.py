@@ -10,7 +10,9 @@ from PyQt6.QtWidgets import (
     QListWidget,
 )
 from PyQt6.QtCore import QSortFilterProxyModel, QModelIndex
-from PyQt6.QtWidgets import QAbstractItemView, QHeaderView
+from PyQt6.QtWidgets import (QAbstractItemView, 
+                             QHeaderView , 
+                             QSizePolicy)
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from models.class_explorer_config import ExplorerConfig
@@ -19,12 +21,11 @@ from models.class_explorer_tree_model import ExplorerTreeModel, TreeNode, TreeCo
 from models.class_action_provider import DefaultFileActionProvider
 from models.class_lazy_loader import LazyLoaderProvider
 from PyQt6.QtGui import QShortcut, QKeySequence
+from widgets.class_optionpopup_widget import OptionPopup
 from widgets.class_export_widget import ExportWidget
 
 from controllers.class_tree_node_manager import (TreeManager)
 
-# # filtering
-# from widgets.class_filter_widget import TreeFilterWidget
 # from models.class_filter_provider import DefaultFilterProvider, FilterProvider
 
 
@@ -84,43 +85,50 @@ class ExplorerTreeWidget(QWidget):
             else:
                 setattr(self.model,"lazy_loader",self.config.lazy_loader)
     
+    
     def _build_ui(self):
-        self.layout = QVBoxLayout(self)
 
-        # path edit
+        self.main_layout = QVBoxLayout(self)
+
+        self.main_layout.setContentsMargins(2, 2, 2, 2)
+        self.main_layout.setSpacing(2)
+
+        # -------------------------------------------------
+        # Path edit
+        # -------------------------------------------------
+
         if self.config.show_path_edit:
             self.path_edit = QLineEdit()
-            self.layout.addWidget(self.path_edit)
+            self.main_layout.addWidget(self.path_edit)
         else:
             self.path_edit = None
-        # text label    
+
+        # -------------------------------------------------
+        # Text label
+        # -------------------------------------------------
+
         if self.config.show_label:
             self.text_label = QLabel()
-            self.layout.addWidget(self.text_label)
+            self.main_layout.addWidget(self.text_label)
             self.set_title_label_text()
         else:
             self.text_label = None
-        # tree
+
+        # -------------------------------------------------
+        # Tree
+        # -------------------------------------------------
+
         self.tree = QTreeView()
         self.tree.setModel(self.model)
 
         has_extra_columns = bool(
-            getattr(self.config, "extra_columns", []))
+            getattr(self.config, "extra_columns", [])
+        )
 
         self.tree.setHeaderHidden(not has_extra_columns)
         self.tree.setAnimated(True)
         self.tree.setUniformRowHeights(True)
 
-        # if has_extra_columns:
-        #     self.tree.setRootIsDecorated(True)
-        #     self.tree.setItemsExpandable(True)
-        #     self.tree.header().setStretchLastSection(False)
-        #     self.tree.header().setSectionResizeMode(
-        #         0, QHeaderView.ResizeMode.Stretch)
-
-        #     for column_index in range(1, self.model.columnCount()):
-        #         self.tree.header().setSectionResizeMode(
-        #             column_index, QHeaderView.ResizeMode.ResizeToContents)         
         if has_extra_columns:
             self.tree.setRootIsDecorated(True)
             self.tree.setItemsExpandable(True)
@@ -133,37 +141,87 @@ class ExplorerTreeWidget(QWidget):
                     column_index,
                     QHeaderView.ResizeMode.ResizeToContents,
                 )
-                
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        if self.config.selection_mode == SelectionMode.SINGLE:
-            self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        else:
-            self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-            
 
-        self.layout.addWidget(self.tree)
+        self.tree.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu
+        )
+
+        if self.config.selection_mode == SelectionMode.SINGLE:
+            self.tree.setSelectionMode(
+                QAbstractItemView.SelectionMode.SingleSelection
+            )
+        else:
+            self.tree.setSelectionMode(
+                QAbstractItemView.SelectionMode.ExtendedSelection
+            )
+
+        # Tree should consume all remaining space
+        self.tree.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        self.tree.setMinimumHeight(0)
+
+        # -------------------------------------------------
+        # Filter widget
+        # -------------------------------------------------
+
+        self.setup_filter_widget() # self.filter_widget
+
+        self.filter_widget.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed
+        )
+
+        self.main_layout.addWidget(self.filter_widget, 0)
+
+        # -------------------------------------------------
+        # Explorer tree
+        # -------------------------------------------------
+
+        self.main_layout.addWidget(self.tree, 1)
+
+        # -------------------------------------------------
+        # Option popup
+        # -------------------------------------------------
 
         self.option_popup = OptionPopup(self)
         self.option_popup.setSpacing(0)
         self.option_popup.setStyleSheet("""
-                                        QListWidget {
-                                            padding: 0px;
-                                            margin: 0px;
-                                        }
-                                        QListWidget::item {
-                                            padding: 1px;
-                                        }
-                                        """)
+            QListWidget {
+                padding: 0px;
+                margin: 0px;
+            }
+            QListWidget::item {
+                padding: 1px;
+            }
+        """)
         self.option_popup.hide()
 
-        self.export_widget=ExportWidget()
-        self.export_widget.exportRequested.connect(self.exportRequested.emit)
-        self.export_widget.exportFieldsChanged.connect(self.exportFieldsChanged.emit)
-        self.export_widget.exportFormatChanged.connect(self.exportFormatChanged.emit)
-        self.export_widget.exportSelectionChanged.connect(self.exportSelectionChanged.emit)
+        # -------------------------------------------------
+        # Export widget
+        # -------------------------------------------------
+
+        self.export_widget = ExportWidget()
+
+        self.export_widget.exportRequested.connect(
+            self.exportRequested.emit
+        )
+        self.export_widget.exportFieldsChanged.connect(
+            self.exportFieldsChanged.emit
+        )
+        self.export_widget.exportFormatChanged.connect(
+            self.exportFormatChanged.emit
+        )
+        self.export_widget.exportSelectionChanged.connect(
+            self.exportSelectionChanged.emit
+        )
+
         self.export_widget.hide()
 
-        self.layout.addWidget(self.export_widget)
+        self.main_layout.addWidget(self.export_widget, 0)
+
     
     def _connect(self):
         self.tree.clicked.connect(self._on_tree_clicked)
@@ -202,6 +260,8 @@ class ExplorerTreeWidget(QWidget):
     def _fetch(self, index):
         if self.model.canFetchMore(index):
             self.model.fetchMore(index)
+        else:
+            self.model.trigger_filtering(index)
     
     def _path_changed(self, txt):
         if hasattr(self.provider,"get_possible_path_list"):   
@@ -290,6 +350,7 @@ class ExplorerTreeWidget(QWidget):
             return
         node.expand = False
         self.nodeCollapsed.emit(node)
+        self.model.trigger_filtering(index)
     
     def _walk_tree_expansion(self, node: TreeNode):
         index = self.model.get_index_from_node(node)
@@ -646,117 +707,44 @@ class ExplorerTreeWidget(QWidget):
     # # Filters
     # # --------------------------------------------------
 
-    # def setup_filter_widget(self):
-
-    #     if not self.config.show_filter:
-    #         return
-
-    #     self.filter_widget = TreeFilterWidget(
-    #         filter_manager=self.filter_manager,
-    #         filter_helper=self.filter_helper,
-    #         fmap=self.fmap,
-    #         tree_manager=self.tree_manager,
-    #         parent=self
-    #     )
-
-    # def apply_filters(self, filters):
-
-    #     self.config.filter_provider.apply_filter(
-    #         filters,
-    #         self.tree_manager
-    #     )
-
-    #     self.tree_view.update()
-
-    # def clear_filters(self):
-
-    #     self.config.filter_provider.clear_filter(
-    #         self.tree_manager
-    #     )
-
-    #     self.tree_view.update()
-
-
-        
-# class OptionPopup(QListWidget):
-#     optionSelected = pyqtSignal(str)
-#     def keyPressEvent(self, event):
-
-#         if event.key() in (
-#             Qt.Key.Key_Return,
-#             Qt.Key.Key_Enter
-#         ):
-#             item = self.currentItem()
-#             if item:
-#                 self.optionSelected.emit(
-#                     item.text()
-#                 )
-#             return
-        
-#         if event.key() == Qt.Key.Key_Escape:
-#             self.hide()
-#             if hasattr(self.parent(),"path_edit"):
-#                 self.parent().path_edit.setFocus()
-#             event.accept()
-#             return
-
-#         super().keyPressEvent(event)
-
-class OptionPopup(QListWidget):
-
-    optionSelected = pyqtSignal(str)
-
-    def __init__(self, target_edit=None, parent=None):
-        super().__init__(parent)
-
-        self.target_edit = target_edit
-
-        self.setWindowFlags(
-            Qt.WindowType.Popup
+    def setup_filter_widget(self):
+        self.filter_provider = self.config.filter_provider
+        self.filter_widget = self.filter_provider.create_widget(
+            self, self.t_m
         )
+        self.model.set_filter_provider(self.filter_provider)
+        self.filter_widget.setVisible(self.config.show_filter)
+        if self.config.lazy_loading:
+            lazy = self.config.lazy_loader
+            self.filter_widget.filter_helper.default_hidden_ids = lazy.hidden
 
-        self.setFocusPolicy(
-            Qt.FocusPolicy.StrongFocus
-        )
+        self.connect_filter_widget()
 
-    def set_target(self, target_edit):
-        self.target_edit = target_edit
-
-    def keyPressEvent(self, event):
-
-        if event.key() in (
-            Qt.Key.Key_Return,
-            Qt.Key.Key_Enter,
-            Qt.Key.Key_Tab,
-            Qt.Key.Key_Space,
-            ):
-            item = self.currentItem()
-
-            if item:
-                self.optionSelected.emit(item.text())
-
-            event.accept()
+    def connect_filter_widget(self):
+        if self.filter_widget is None:
             return
+        
+        self.filter_widget.filtersChanged.connect(
+            self.filter_service_apply)
 
-        if event.key() in (
-            Qt.Key.Key_Escape,
-            Qt.Key.Key_Delete, 
-            ):
-            self.hide()
+        self.filter_widget.applyRequested.connect(
+            self.filter_service_apply)
 
-            if self.target_edit:
-                self.target_edit.setFocus()
-
-            event.accept()
-            return
-
-        super().keyPressEvent(event)
-
-    def mousePressEvent(self, event):
-        item = self.itemAt(event.position().toPoint())
-
-        if item:
-            self.setCurrentItem(item)
-            self.optionSelected.emit(item.text())
-
-        super().mousePressEvent(event)
+        self.filter_widget.expressionChanged.connect(
+            self.filter_service_apply)
+    
+    def filter_service_apply(self,do_refresh=True):
+        hidden_id_list,_=self.filter_provider.apply_from_widget(self.t_m)
+        if self.config.lazy_loading:
+            lazy = self.config.lazy_loader
+            lazy.hidden=hidden_id_list
+        if do_refresh:
+            self.refresh()
+    
+    def filter_service_apply_to_node(self,node:TreeNode,do_refresh=True):
+        hidden_id_list,_=self.filter_provider.apply_from_widget_to_node(node,self.t_m)
+        if self.config.lazy_loading:
+            lazy = self.config.lazy_loader
+            lazy.hidden=hidden_id_list
+        if do_refresh:
+            self.refresh()

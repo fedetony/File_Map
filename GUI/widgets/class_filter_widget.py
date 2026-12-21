@@ -52,7 +52,7 @@
 #        v
 #    node.hidden
 
-import sys
+import sys, os
 import re
 import json
 import logging
@@ -100,7 +100,6 @@ from widgets.class_filter_expression_editor import (
 
 #Automatic helper creation:
 # widget = TreeFilterWidget(
-#     fmap=fmap,
 #     tree_manager=tree_manager,
 # )
 
@@ -110,7 +109,6 @@ from widgets.class_filter_expression_editor import (
 # filters = NodeFilterManager()
 
 # helper = TreeFilterHelper(
-#     fmap,
 #     tree_manager,
 #     filter_manager=filters,
 # )
@@ -145,13 +143,10 @@ class TreeFilterWidget(QtWidgets.QWidget):
         self,
         filter_manager=None,
         filter_helper=None,
-        fmap=None,
         tree_manager=None,
         parent=None,
     ):
         super().__init__(parent)
-
-        self.fmap = fmap
         self.filter_helper = filter_helper
         self.dialogs = Dialogs()
 
@@ -175,11 +170,8 @@ class TreeFilterWidget(QtWidgets.QWidget):
         # Helper
         # -------------------------------------------------
 
-        if self.filter_helper is None and (
-            fmap is not None or tree_manager is not None
-        ):
+        if self.filter_helper is None and tree_manager is not None:
             self.filter_helper = TreeFilterHelper(
-                fmap=fmap,
                 tree_manager=tree_manager,
                 filter_manager=self.filters,
             )
@@ -211,6 +203,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
         self._max_history = 50
 
         self._updating = False
+        self.is_filter_applied =False
 
         # -------------------------------------------------
         # UI initialization
@@ -325,12 +318,12 @@ class TreeFilterWidget(QtWidgets.QWidget):
         # ----------------------------------------------------
 
         self.apply_button.clicked.connect(
-            self._apply_filters
+            self._on_apply_toggled
         )
 
-        self.clear_button.clicked.connect(
-            self._clear_filters
-        )
+        # self.clear_button.clicked.connect(
+        #     self._clear_filters
+        # )
 
     # ============================================================
     # FILTER SELECTION
@@ -793,7 +786,8 @@ class TreeFilterWidget(QtWidgets.QWidget):
             if not isinstance(filters_data, dict):
                 raise ValueError("Missing filter definitions.")
 
-            self.filters.load_dict(filters_data)
+            self.filters.load_dict(filters_data,
+                predicate_factory=self._create_predicate)
 
             # ------------------------------------
             # Restore history
@@ -823,7 +817,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
                     expression
                 )
 
-                self.expression_editor._parse_text_expression()
+                self.expression_editor.parse_text_expression()
 
             else:
                 self.expression_editor.clear()
@@ -833,7 +827,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             # ------------------------------------
 
             self._refresh_filter_list()
-
+            self.refresh_filters()
             self.expression_editor.refresh()
 
         except (OSError, ValueError, TypeError, KeyError) as exc:
@@ -846,10 +840,10 @@ class TreeFilterWidget(QtWidgets.QWidget):
     
     def _export_history(self):
         filename = self.dialogs.saveFileDialog(6,"Export Filter and History")
-        filename = FM.extract_filename(filename,False) + ".json"
         if not filename:
             return
-
+        path = FM.extract_path(filename,True) 
+        filename = os.path.join(path, FM.extract_filename(filename,False) + ".json")
         try:
             expression = self.expression_editor.get_expression()
 
@@ -955,10 +949,9 @@ class TreeFilterWidget(QtWidgets.QWidget):
         expression = self.history_combo.currentText().strip()
         if not expression:
             return
-        self.expression_editor.text_editor.setPlainText(
-            expression
-        )
-        self.expression_editor._parse_text_expression()
+
+        self.expression_editor.text_editor.setPlainText(expression)
+        self.expression_editor.parse_text_expression()
     
     def _load_expression_history(self):
         index = self.history_combo.currentIndex()
@@ -984,8 +977,40 @@ class TreeFilterWidget(QtWidgets.QWidget):
         self._expression_history.clear()
         self._current_expression = None
         self.history_combo.clear()
+    
+    def _on_apply_toggled(self, checked):
+        if checked:
+            self.expression_editor.parse_text_expression()
+            self._apply_filters()
+
+            # Validation failed: revert toggle
+            if not self.is_filter_applied:
+                self.apply_button.blockSignals(True)
+                self.apply_button.setChecked(False)
+                self.apply_button.blockSignals(False)
+
+        else:
+            self._clear_filters()
+
+        if self.is_filter_applied:
+            self.apply_button.setText("ON")
+            self.apply_button.setStyleSheet("""
+                QPushButton {
+                    background-color: #269B50;
+                    color: white;
+                    font-weight: bold;
+                    border-radius: 3px;
+                    padding: 3px 8px;
+                }
+            """)
+
+        else:
+
+            self.apply_button.setText("Apply Filters")
+            self.apply_button.setStyleSheet("")
 
     def _apply_filters(self):
+        self.is_filter_applied=False
         if not self.validate_expression():
             return
         expression = self.expression_editor.get_expression()
@@ -998,20 +1023,22 @@ class TreeFilterWidget(QtWidgets.QWidget):
 
         # Store expression in history.
         self._add_expression_history(expression)
-
+        self.is_filter_applied=True
         self.applyRequested.emit()
     
+
     def _add_expression_history(self, expression):
-        if not expression:
+        if expression is None:
             return
-        expression = str(expression).strip()
-        if not expression:
+        expression_text = (
+            self.expression_editor._expression_to_text(expression)
+        )
+        if not expression_text:
             return
-        if expression in self._expression_history:
-            self._expression_history.remove(expression)
+        if expression_text in self._expression_history:
+            self._expression_history.remove(expression_text)
 
-        self._expression_history.insert(0, expression)
-
+        self._expression_history.insert(0, expression_text)
         self._expression_history = (
             self._expression_history[:self._max_history]
         )
@@ -1019,17 +1046,12 @@ class TreeFilterWidget(QtWidgets.QWidget):
         self._refresh_history_combo()
     
     def _refresh_history_combo(self):
-        current = self.history_combo.currentText()
         self.history_combo.blockSignals(True)
         self.history_combo.clear()
         self.history_combo.addItems(
             self._expression_history
         )
-        index = self.history_combo.findText(current)
-        if index >= 0:
-            self.history_combo.setCurrentIndex(index)
         self.history_combo.blockSignals(False)
-
 
     def _clear_filters(self):
         self.expression_editor.clear()
@@ -1044,11 +1066,8 @@ class TreeFilterWidget(QtWidgets.QWidget):
         # self.expression_status.setText(
         #     "○ No expression defined. All nodes are visible."
         # )
-
-        self.apply_button.setEnabled(False)
-
         self.expressionChanged.emit(None)
-
+        self.is_filter_applied=False
         self.filtersChanged.emit()
         self.applyRequested.emit()
 
@@ -1062,7 +1081,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             # self.expression_status.setText(
             #     "No expression defined. All nodes are visible."
             # )
-            self.apply_button.setEnabled(True)
+            self.apply_button.setChecked(True)
 
             return True
 
@@ -1072,7 +1091,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             # self.expression_status.setText(
             #     "✓ Expression is valid."
             # )
-            self.apply_button.setEnabled(True)
+            self.apply_button.setChecked(True)
 
             return True
 
@@ -1080,44 +1099,42 @@ class TreeFilterWidget(QtWidgets.QWidget):
             # self.expression_status.setText(
             #     f"⚠ Invalid expression: {exc}"
             # )
-            self.apply_button.setEnabled(False)
+            self.apply_button.setChecked(False)
             return False
-
-
-
 
     # ========================================================
     # UI CONSTRUCTION
     # ========================================================
 
+
     def _build_ui(self):
 
         main_layout = QtWidgets.QVBoxLayout(self)
 
-        main_layout.setContentsMargins(6, 6, 6, 6)
-        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(3, 3, 3, 3)
+        main_layout.setSpacing(3)
 
-        # ----------------------------------------------------
-        # Filter section
-        # ----------------------------------------------------
+        # ====================================================
+        # FILTER SECTION (HIDDEN/COLLAPSIBLE)
+        # ====================================================
 
         self.filter_group = QtWidgets.QGroupBox("Available Filters")
+
         filter_layout = QtWidgets.QVBoxLayout(self.filter_group)
+
         self.filter_list = QtWidgets.QListWidget()
         self.filter_list.setSelectionMode(
             QtWidgets.QAbstractItemView.SelectionMode.SingleSelection
         )
         self.filter_list.setAlternatingRowColors(True)
+
         filter_layout.addWidget(self.filter_list)
-        # ----------------------------------------------------
-        # Filter buttons
-        # ----------------------------------------------------
+
         button_layout = QtWidgets.QHBoxLayout()
 
         self.add_button = QtWidgets.QPushButton("＋ Add")
         self.edit_button = QtWidgets.QPushButton("✎ Edit")
         self.remove_button = QtWidgets.QPushButton("− Remove")
-
         self.enable_button = QtWidgets.QPushButton("Disable")
 
         button_layout.addWidget(self.add_button)
@@ -1129,87 +1146,131 @@ class TreeFilterWidget(QtWidgets.QWidget):
 
         main_layout.addWidget(self.filter_group)
 
+        # ====================================================
+        # EXPRESSION + APPLY BUTTON
+        # ====================================================
+
+        expression_row = QtWidgets.QHBoxLayout()
+        expression_row.setContentsMargins(0, 0, 0, 0)
+        expression_row.setSpacing(3)
+
         # ----------------------------------------------------
-        # Expression editor
+        # Expression frame
         # ----------------------------------------------------
 
-        self.expression_group = QtWidgets.QGroupBox(
-            "Logical Expression")
+        self.expression_frame = QtWidgets.QFrame()
+
+        self.expression_frame.setFrameShape(
+            QtWidgets.QFrame.Shape.NoFrame
+        )
+
+        self.expression_frame.setContentsMargins(0, 0, 0, 0)
+
+        self.expression_frame.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Preferred
+        )
 
         expression_layout = QtWidgets.QVBoxLayout(
-            self.expression_group)
+            self.expression_frame
+        )
+
+        expression_layout.setContentsMargins(0, 0, 0, 0)
+        expression_layout.setSpacing(0)
 
         self.expression_editor = FilterExpressionEditor(
             filter_manager=self.filters,
-            parent=self
+            parent=self.expression_frame
         )
 
         expression_layout.addWidget(self.expression_editor)
 
-        # ----------------------------------------------------
-        # Expression validation
-        # ----------------------------------------------------
-        # self.expression_status = QtWidgets.QLabel(
-        #     "Enter a filter expression."
-        # )
-
-        # self.expression_status.setWordWrap(True)
-
-        # expression_layout.addWidget(
-        #     self.expression_status
-        # )
-
-        main_layout.addWidget(self.expression_group)
+        expression_row.addWidget(self.expression_frame, 1)
 
         # ----------------------------------------------------
-        # Expression history
+        # Apply button - vertical column
         # ----------------------------------------------------
+
+        self.apply_button = QtWidgets.QPushButton("Apply Filters")
+
+        self.apply_button.setCheckable(True)
+
+        self.apply_button.setFixedWidth(32)
+
+        self.apply_button.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Fixed,
+            QtWidgets.QSizePolicy.Policy.Expanding
+        )
+
+        self.apply_button.setToolTip("Enable / Disable filters")
+
+        expression_row.addWidget(self.apply_button)
+
+        main_layout.addLayout(expression_row)
+
+        # ====================================================
+        # EXPORT SECTION (HIDDEN/COLLAPSIBLE)
+        # ====================================================
+
         self.filter_exporter_group = QtWidgets.QGroupBox(
-            "Filter Exporter")
-        
+            "Filter Exporter"
+        )
+        self.filter_exporter_group.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored,
+            QtWidgets.QSizePolicy.Policy.Fixed
+        )
+
         history_exporter_layout = QtWidgets.QHBoxLayout(
-            self.filter_exporter_group)
-        
+            self.filter_exporter_group
+        )
         history_exporter_layout.addWidget(
-            QtWidgets.QLabel("Expression history:"))
+            QtWidgets.QLabel("Expression history:")
+        )
+        history_exporter_layout.setContentsMargins(5, 5, 5, 5)
+        history_exporter_layout.setSpacing(3)
 
         self.history_combo = QtWidgets.QComboBox()
-        self.history_combo.setMinimumWidth(150)
-        history_exporter_layout.addWidget(self.history_combo,1)
+        self.history_combo.setMinimumWidth(0)
+        self.history_combo.setMaximumWidth(180)
+
+        self.history_combo.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored,
+            QtWidgets.QSizePolicy.Policy.Fixed
+        )
+        self.history_combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.history_combo.setMinimumContentsLength(12)
+
+        history_exporter_layout.addWidget(
+            self.history_combo, 1
+        )
+
         self.load_history_button = QtWidgets.QPushButton("Load")
         self.save_history_button = QtWidgets.QPushButton("Save")
-        
-        history_exporter_layout.addWidget(self.load_history_button)        
-        history_exporter_layout.addWidget(self.save_history_button)       
+
+        history_exporter_layout.addWidget(
+            self.load_history_button
+        )
+
+        history_exporter_layout.addWidget(
+            self.save_history_button
+        )
 
         main_layout.addWidget(self.filter_exporter_group)
 
-        # ----------------------------------------------------
-        # Apply / Clear
-        # ----------------------------------------------------
+        
 
-        action_layout = QtWidgets.QHBoxLayout()
-        self.apply_button = QtWidgets.QPushButton(
-            "Apply Filters"
-        )
-
-        self.clear_button = QtWidgets.QPushButton(
-            "Clear Expression"
-        )
-
-        action_layout.addWidget(self.apply_button)
-        action_layout.addWidget(self.clear_button)
-
-        main_layout.addLayout(action_layout)
-
-        # ----------------------------------------------------
-        # Initial button state
-        # ----------------------------------------------------
+        # ====================================================
+        # INITIAL STATE
+        # ====================================================
 
         self.edit_button.setEnabled(False)
         self.remove_button.setEnabled(False)
         self.enable_button.setEnabled(False)
-        self.apply_button.setEnabled(False)
+        self.apply_button.setEnabled(True)
+        self.apply_button.setCheckable(True)
+        self.apply_button.setChecked(False)
 
     
     # ========================================================
@@ -1227,7 +1288,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             # self.expression_status.setText(
             #     "○ No expression defined. All nodes are visible."
             # )
-            self.apply_button.setEnabled(True)
+            # self.apply_button.setChecked(True)
             self.validationChanged.emit(True, "")
             return True
 
@@ -1243,7 +1304,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             #     "✓ Expression is valid."
             # )
 
-            self.apply_button.setEnabled(True)
+            # self.apply_button.setChecked(True)
 
             self.validationChanged.emit(True, "")
 
@@ -1259,7 +1320,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             #     f"✗ Invalid expression: {exc}"
             # )
 
-            self.apply_button.setEnabled(False)
+            # self.apply_button.setChecked(False)
 
             self.validationChanged.emit(False, str(exc))
 

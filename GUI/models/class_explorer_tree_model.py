@@ -37,9 +37,66 @@ class ExplorerTreeModel(QAbstractItemModel):
         self.selection_mode = self.config.selection_mode
         self.selection_by_type_mode=self.config.selection_by_type_mode
         self.checkbox_mode=self.config.checkbox_mode
+        self.visibility_mode=self.config.visibility_mode
         self.t_m = TreeManager(self.root_node)
         self.current_nodes = []
+        self.filter_provider = None
+        self.set_lazy_loader_callback()
 
+    # -------------------------------------------------
+    # Filters
+    # -------------------------------------------------
+    def is_node_visibly_hidden(self, node: TreeNode) -> bool:
+        if self.config.visibility_mode == VisibilityMode.VISIBLE:
+            return False
+        if self.config.visibility_mode == VisibilityMode.NON_VISIBLE:
+            return node.hidden is not False
+        return False
+    
+    def set_filter_provider(self, filter_provider):
+        self.filter_provider = filter_provider
+    
+    def set_lazy_loader_callback(self):
+        if not self.config.lazy_loading:
+            return
+        if isinstance(self.config.lazy_loader,LazyLoaderProvider):
+            self.config.lazy_loader.set_on_node_loaded(
+                self._on_subtree_loaded)
+            self.config.lazy_loader.set_on_node_already_loaded(
+                self._trigger_filtering)
+            
+
+    def _apply_active_filters(self):
+        if not getattr(self, "filter_provider", None):
+            return
+
+        self.filter_provider.apply_from_widget(self.t_m)
+    
+    def _trigger_filtering(self, node: TreeNode):
+        if self.filter_provider is not None:
+            hidden_ids, _ = self.filter_provider.apply_from_widget_to_node(
+                node,
+                self.t_m
+            )
+
+            if self.config.lazy_loading:
+                self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
+
+        self.layoutChanged.emit()
+
+    def _on_subtree_loaded(self, node: TreeNode):
+        self.t_m.register_subtree(node)
+
+        if self.filter_provider is not None:
+            hidden_ids, _ = self.filter_provider.apply_from_widget_to_node(
+                node,
+                self.t_m
+            )
+
+            if self.config.lazy_loading:
+                self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
+
+        self.layoutChanged.emit()
     # -------------------------------------------------
     # Basic TreeModel
     # -------------------------------------------------
@@ -158,6 +215,7 @@ class ExplorerTreeModel(QAbstractItemModel):
         self.selection_mode = self.config.selection_mode
         self.selection_by_type_mode = self.config.selection_by_type_mode
         self.checkbox_mode = self.config.checkbox_mode
+        self.visibility_mode = self.config.visibility_mode
 
     def set_new_explorer_style(self,style:TreeStyle):
         if isinstance(style,TreeStyle):
@@ -290,6 +348,12 @@ class ExplorerTreeModel(QAbstractItemModel):
 
         return False
 
+    def trigger_filtering(self,parent):
+        if not parent.isValid():
+            return False
+        node = self.get_node_from_index(parent)
+        self._trigger_filtering(node)
+
     def canFetchMore(self, parent):
         if not parent.isValid():
             return False
@@ -312,8 +376,11 @@ class ExplorerTreeModel(QAbstractItemModel):
                 self.lazyLoading.emit(False)
         else:
             node.loaded = True
-        self.t_m.register_subtree(node)
-        self.layoutChanged.emit()
+        # Register nodes and apply active filters
+        self._on_subtree_loaded(node)
+        # self.t_m.register_subtree(node)
+        # self.layoutChanged.emit()
+        
 
     def load_directory(self, node):
         path = node.path

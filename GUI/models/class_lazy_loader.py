@@ -1,9 +1,13 @@
 import os
+from typing import Callable, Any
 from controllers.class_filemap_cli_manager import FileMapCliManager,FileMapper,SQLiteDatabase,DataManage
 
 from controllers.class_tree_node_manager import TreeNode,TreeManager
 from PyQt6.QtGui import QIcon
-from models.class_enums_definitions import SelectionByTypeMode, SelectionMode, CheckBoxMode
+from models.class_enums_definitions import (SelectionByTypeMode, 
+                                            SelectionMode, 
+                                            CheckBoxMode, 
+                                            VisibilityMode)
 
 
 class LazyLoaderProvider:
@@ -15,11 +19,35 @@ class LazyLoaderProvider:
     locked = []
     hidden = []
     blank = []
+    filtered_hidden_ids=set()
     tree_manager=None
+    on_node_loaded: Callable | None = None
+    on_node_already_loaded: Callable | None = None
 
     selectionbytypemode=SelectionByTypeMode.ANY
     selectionmode=SelectionMode.MULTI
     checkboxmode=CheckBoxMode.CHECKBOX
+    visibilitymode=VisibilityMode.VISIBLE
+
+    def _is_hidden(self, node: TreeNode):
+        return (
+            node.id in self.hidden
+            or node.id in self.filtered_hidden_ids
+        )
+
+    def set_on_node_loaded(self, callback: Callable):
+        self.on_node_loaded = callback
+
+    def notify_node_loaded(self, node: TreeNode):
+        if self.on_node_loaded:
+            self.on_node_loaded(node)
+    
+    def set_on_node_already_loaded(self, callback: Callable):
+        self.on_node_already_loaded = callback
+
+    def notify_node_already_loaded(self, node: TreeNode):
+        if self.on_node_already_loaded:
+            self.on_node_already_loaded(node)
     
     def set_selectionbytypemode(self,selectionbytypemode:SelectionByTypeMode):
         self.selectionbytypemode=selectionbytypemode
@@ -29,6 +57,9 @@ class LazyLoaderProvider:
     
     def set_checkboxmode(self,checkboxmode:CheckBoxMode):
         self.checkboxmode=checkboxmode
+    
+    def set_visibilitymode(self,visibilitymode:VisibilityMode):
+        self.visibilitymode=visibilitymode
     
     def set_defaults(self,default_list:list):
         self.defaults=default_list
@@ -104,6 +135,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
         node.selectable = self._node_selectable(node)
         # mark loaded
         node.loaded = True
+        self.notify_node_loaded(node)
     
     def _get_fm(self,node:TreeNode)->FileMapper:
         fm=None
@@ -399,6 +431,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
             # Already loaded
             if node.loaded:
                 # If returning True -> makes all validation again
+                self.notify_node_already_loaded(node)
                 return False, bl
 
             if not node.path and node.i_am not in ("database", "root"):
@@ -469,7 +502,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = True # Don't blank folders
@@ -481,7 +514,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = None
@@ -626,6 +659,8 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         node.num_files=count_files
         node.num_dirs=count_dirs
         node.quantity=count_files+count_dirs
+
+        self.notify_node_loaded(node)
     
     def _normalize_itempath(self,path):
         if not path:
@@ -715,7 +750,7 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = True # Don't blank folders
@@ -727,7 +762,7 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = None
@@ -843,6 +878,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
         node.selectable = self._node_selectable(node)
         # mark loaded
         node.loaded = True
+        self.notify_node_loaded(node)
 
     def _set_files_children_in_md5(self, db_map_pair, fm: FileMapper,node: TreeNode,id_lists:list):
         mount, serial = self.fmap.get_mount_serial_of_map(db_map_pair[0], db_map_pair[1])
@@ -923,6 +959,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
             # Already loaded
             if node.loaded:
                 # If returning True -> makes all validation again
+                self.notify_node_already_loaded(node)
                 return False, bl
             if node.i_am != "md5":
                 return None, None
@@ -1010,7 +1047,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = True # Don't blank folders
@@ -1022,7 +1059,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
-        if child.id in self.hidden:
+        if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
             child.hidden = None

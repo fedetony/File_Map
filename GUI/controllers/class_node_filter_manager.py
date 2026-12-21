@@ -15,7 +15,6 @@ from controllers.class_tree_node_manager import TreeNode,TreeManager
 # from controllers.class_filemap_cli_manager import FileMapCliManager
 from models.class_filter_data import (
     FilterData,
-    FILTER_TYPES,
     SIZE_OPERATORS,
     DATE_FIELDS,
     FILTER_DESCRIPTIONS,
@@ -608,54 +607,57 @@ class NodeFilterManager:
     # --------------------------------------------------------
 
     def to_dict(self):
-
         return {
-            "filters": {
-                key: item.to_dict()
-                for key, item in self.filters.items()
-            }
+            "version": 1,
+            "filters": [
+                item.to_dict()
+                for item in self.filters.values()
+            ]
         }
 
-    def load_dict(self, data, helper=None):
+    def load_dict(self, data, predicate_factory=None):
         """
         Restore filter definitions.
 
         Runtime predicates are reconstructed by the helper.
         Existing filters are replaced only after successful loading.
         """
-
         if not isinstance(data, dict):
             raise TypeError("Invalid filter configuration.")
 
-        definitions = data.get("filters", data)
+        if data.get("version", 1) != 1:
+            raise ValueError("Unsupported filter configuration version.")
 
-        if not isinstance(definitions, dict):
+        definitions = data.get("filters")
+
+        if not isinstance(definitions, list):
             raise ValueError("Invalid filter definitions.")
 
         restored = {}
 
-        for filter_id, definition in definitions.items():
+        for definition in definitions:
 
             item = FilterData.from_dict(definition)
 
-            if item.id != filter_id:
-                raise ValueError("Filter ID mismatch.")
-
-            if helper is not None:
-                item.predicate = helper.get_predicate(
-                    item.filter_type
+            if item.id in restored:
+                raise ValueError(
+                    f"Duplicate filter ID: {item.id}"
                 )
 
-            restored[filter_id] = item
+            # Reconstruct runtime predicate
+            if predicate_factory is not None:
+                item.predicate = predicate_factory(item)
 
+            if item.predicate is None:
+                raise ValueError(
+                    f"Filter '{item.id}' has no predicate."
+                )
+
+            restored[item.id] = item
+
+        # Replace only after successful restoration
         self.filters = restored
-
-        # Old expression references may no longer be valid.
-        self.expression = None
-    
-    def get_filter_types(self):
-        """Return all supported filter types."""
-        return list(FILTER_TYPES)
+        self.expression = None      
 
     def get_used_filter_types(self):
         """Return filter types currently registered."""
@@ -690,11 +692,9 @@ class TreeFilterHelper:
 
     def __init__(
         self,
-        fmap=None,
-        tree_manager=None,
+        tree_manager:TreeManager=None,
         filter_manager=None,
     ):
-        self.fmap = fmap
         self.tree_manager = tree_manager
 
         self.filters = (
@@ -710,6 +710,17 @@ class TreeFilterHelper:
 
         # Track whether filters are currently applied.
         self._active = False
+
+        # apply definitions
+        self.do_not_apply_to_nodes_type=["dir"]
+        self.default_hidden_ids=[]
+
+    def set_tree_manager(self, tree_manager):
+        self.tree_manager = tree_manager
+    
+    def set_not_apply_i_am(self,not_apply_to_i_am:list[str])->list[str]:
+        if isinstance(not_apply_to_i_am,list):
+            self.do_not_apply_to_nodes_type=not_apply_to_i_am
 
     # ---------------------------------------------------------
     # FILTER TYPE ACCESS
@@ -756,18 +767,28 @@ class TreeFilterHelper:
 
         return self.filters.matches(node)
 
-    def apply(self, node, recursive=True):
-
+    def apply_single_node(self, node:TreeNode, recursive=True):
         if node is None:
             return False
-
+        if node.i_am != "file":
+            if recursive:
+                for child in node.children:
+                    self.apply_single_node(child, recursive=True)
+            if not node.loaded:
+                return False
+            if node.hidden is None:
+                return False
+            if node.i_am in self.do_not_apply_to_nodes_type:
+                return False
+            if node.id in self.default_hidden_ids:
+                return False
+            if self.tree_manager.has_visible_descendants(node):
+                return False
+            if self.tree_manager.has_descendant_by_attribute(node, "loaded", False):
+                return False
+        
         matched = self.matches(node)
-
         self._update_visibility(node, matched)
-
-        if recursive:
-            for child in node.children:
-                self.apply(child, recursive=True)
 
         return matched
 
@@ -785,14 +806,10 @@ class TreeFilterHelper:
     # ---------------------------------------------------------
 
     def _update_visibility(self, node, matched):
-
         if node.hidden is None:
             return
-
         self._remember_visibility(node)
-
         original = self._visibility_baseline[node.id]
-
         # A filter may hide a node.
         # A successful match restores its original visibility.
         value = True if not matched else original
@@ -819,16 +836,17 @@ class TreeFilterHelper:
         if self.tree_manager is None:
             raise RuntimeError("TreeManager is required.")
 
-        nodes = list(self.tree_manager.get_loaded_nodes())
+        nodes:list[TreeNode] = list(self.tree_manager.get_loaded_nodes())
 
         # No expression means restore previous visibility.
         if self.filters.get_expression() is None:
             self.clear()
-            return {}
+            return [],{}
 
         self._active = True
 
         results = {}
+        hidden_list=[]
 
         for node in nodes:
 
@@ -837,31 +855,71 @@ class TreeFilterHelper:
 
             # Evaluate the node.
             matched = self.matches(node)
-
             results[node.id] = matched
-
+        
+        has_chidren:list[TreeNode]=[]
+        for node in nodes:
+            if not node.loaded:
+                continue
             # Placeholder nodes are not modified.
             if node.hidden is None:
                 continue
-
-            # Keep directories visible for extension filters.
-            # More generally, filter definitions can decide
-            # whether a particular node type is applicable.
-            if node.i_am == "dir":
-                continue
-
+            if node.i_am != "file":
+                # Keep containers as directories visible for extension filters.
+                # More generally, filter definitions can decide
+                # whether a particular node type is applicable.
+                if node.i_am in self.do_not_apply_to_nodes_type:
+                    continue
+                if node.id in self.default_hidden_ids:
+                    continue
+                if node.child_count()>0:
+                    has_chidren.append(node)
+                    continue
+            # apply 
+            hidden = not results[node.id]
             self.tree_manager.set_node_attribute(
                 node.id,
                 "hidden",
-                not matched,
-            )
+                hidden,
+            )   
+            if hidden:
+                hidden_list.append(node.id)
 
-        return results
+        for node in has_chidren:
+            # if not node.loaded:
+            #     continue
+            # if node.hidden is None:
+            #     continue
+            # if node.i_am in self.do_not_apply_to_nodes_type:
+            #     continue
+            # if node.id in self.default_hidden_ids:
+            #     continue
+            if self.tree_manager.has_descendant_by_attribute(node,"loaded",False):
+            # unloaded_list=self.tree_manager.get_children_by_attribute(node,"loaded",False)
+            # if len(unloaded_list)>0:
+                continue
+
+            visible_files = False
+            file_list=self.tree_manager.get_children_by_attribute(node,"i_am","file")
+            for file_node in file_list:
+                if file_node.hidden == False:
+                    visible_files = True
+            if visible_files:
+                continue
+            # apply 
+            hidden = not results[node.id]
+            self.tree_manager.set_node_attribute(
+                node.id,
+                "hidden",
+                hidden,
+            )   
+            if hidden:
+                hidden_list.append(node.id)
+        return hidden_list, results
 
     # ---------------------------------------------------------
     # PUBLIC APPLY
     # ---------------------------------------------------------
-
     def apply_filters(self):
         return self.apply_all()
 
@@ -875,23 +933,32 @@ class TreeFilterHelper:
 
         Does not modify locked or selected.
         """
-
         if self.tree_manager is None:
-            return
-
+            return [],{}
+        
         for node in list(self.tree_manager.get_loaded_nodes()):
-
-            if node.id not in self._visibility_baseline:
+            if node.hidden is None:
                 continue
-
+            if node.hidden == False:
+                continue
             self.tree_manager.set_node_attribute(
                 node.id,
                 "hidden",
-                self._visibility_baseline[node.id],
-            )
+                False)
 
+        # for node in list(self.tree_manager.get_loaded_nodes()):
+
+        #     if node.id not in self._visibility_baseline:
+        #         continue
+
+        #     self.tree_manager.set_node_attribute(
+        #         node.id,
+        #         "hidden",
+        #         self._visibility_baseline[node.id],
+        #     )
         self._visibility_baseline.clear()
         self._active = False
+        return [],{}
 
     # ---------------------------------------------------------
     # REAPPLY
@@ -901,10 +968,8 @@ class TreeFilterHelper:
         """
         Reapply after expression changes or lazy loading.
         """
-
         if not self._active:
-            return {}
-
+            return [],{}
         return self.apply_all()
     
 
