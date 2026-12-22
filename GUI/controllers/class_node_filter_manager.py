@@ -767,30 +767,113 @@ class TreeFilterHelper:
 
         return self.filters.matches(node)
 
-    def apply_single_node(self, node:TreeNode, recursive=True):
+    def apply_single_node(self, node: TreeNode, recursive=True):
+        """
+        Apply filters to a subtree.
+        Returns changed node IDs and match results.
+        """
+
         if node is None:
-            return False
-        if node.i_am != "file":
+            return [], {}
+
+        changed = []
+        results = {}
+
+        def visit(current):
+
+            # First process descendants.
             if recursive:
-                for child in node.children:
-                    self.apply_single_node(child, recursive=True)
-            if not node.loaded:
-                return False
-            if node.hidden is None:
-                return False
+                for child in current.children:
+                    visit(child)
+
+            # Then evaluate this node.
+            self._apply_filter_to_node(
+                current,
+                results,
+                changed,
+            )
+
+        visit(node)
+
+        return changed, results
+    
+    def _apply_filter_to_node(self, node:TreeNode, results:dict, changed:list):
+        if node is None:
+            return
+        if not node.loaded:
+            return
+        if node.hidden is None:
+            return
+        if node.i_am != "file":
             if node.i_am in self.do_not_apply_to_nodes_type:
-                return False
+                return
             if node.id in self.default_hidden_ids:
-                return False
-            if self.tree_manager.has_visible_descendants(node):
-                return False
-            if self.tree_manager.has_descendant_by_attribute(node, "loaded", False):
-                return False
-        
+                return
+            # if self.tree_manager.has_visible_descendants(node):
+            #     return
+            if self.tree_manager.has_descendant_by_attribute(
+                node, "loaded", False
+            ):
+                return
+        self._remember_visibility(node)
+
         matched = self.matches(node)
+        results[node.id] = matched
+        old_hidden = node.hidden
+
+        # apply 
+        hidden = not results[node.id]
+        self.tree_manager.set_node_attribute(
+            node.id,
+            "hidden",
+            hidden,
+        )
+
         self._update_visibility(node, matched)
 
-        return matched
+        if old_hidden != node.hidden:
+            changed.append(node.id)
+    
+    def apply_incremental(self, node):
+        if node is None:
+            return [], {}
+        changed, results = self.apply_single_node(node)
+        # Recalculate ancestors without traversing their children.
+        parent = node.parent
+
+        while parent is not None:
+            self._apply_filter_to_node(
+                parent,
+                results,
+                changed,
+            )
+            parent = parent.parent
+        return changed, results
+
+    # def apply_single_node(self, node:TreeNode, recursive=True):
+    #     if node is None:
+    #         return False
+    #     if node.i_am != "file":
+    #         if recursive:
+    #             for child in node.children:
+    #                 self.apply_single_node(child, recursive=True)
+    #         if not node.loaded:
+    #             return False
+    #         if node.hidden is None:
+    #             return False
+    #         if node.i_am in self.do_not_apply_to_nodes_type:
+    #             return False
+    #         if node.id in self.default_hidden_ids:
+    #             return False
+    #         if self.tree_manager.has_visible_descendants(node):
+    #             return False
+    #         if self.tree_manager.has_descendant_by_attribute(node, "loaded", False):
+    #             return False
+        
+    #     matched = self.matches(node)
+    #     self._update_visibility(node, matched)
+
+    #     return matched
 
     # ---------------------------------------------------------
     # BASELINE

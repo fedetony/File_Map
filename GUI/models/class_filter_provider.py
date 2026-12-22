@@ -25,25 +25,15 @@ from controllers.class_tree_node_manager import (
 class FilterProvider(NodeFilterManager):
     
     tree_manager=None
-
-    # selectionbytypemode=SelectionByTypeMode.ANY
-    
-    # def set_selectionbytypemode(self,selectionbytypemode:SelectionByTypeMode):
-    #     self.selectionbytypemode=selectionbytypemode
+    widget=None
 
     def get_fields(self):
         raise NotImplementedError
 
-    def apply_filter(self, filters):
-        raise NotImplementedError
-
     def apply_from_widget(self, tree_manager):
         raise NotImplementedError
-
-    def clear_filter(self, tree_manager):
-        raise NotImplementedError
-
-    def on_tree_loaded(self,tree_manager):
+    
+    def apply_from_widget_to_node(self,node,tree_manager):
         raise NotImplementedError
 
 
@@ -280,9 +270,8 @@ class DefaultFilterProvider(FilterProvider):
             return [],{}
         f_h=self.widget.filter_helper
         f_h.set_tree_manager(tree_manager)
-        if self.widget.is_filter_applied:             
-            matched=f_h.apply_single_node(node)            
-            return f_h.tree_manager.get_nodes_by_attribute("hidden",True),{}
+        if self.widget.is_filter_applied:  
+            return f_h.apply_incremental(node)           
         else:
             return f_h.clear()
     

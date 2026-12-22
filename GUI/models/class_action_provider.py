@@ -31,6 +31,8 @@ class TreeActionProvider:
     Override in descendants.
     """
     parent_widget=None
+    expanding_many=False
+    
     def set_parent_widget(self,parent_widget):
         self.parent_widget=parent_widget
 
@@ -46,6 +48,19 @@ class TreeActionProvider:
                 *action.args,
                 **action.kwargs
             )
+    
+    def _expand_many(self,expand_many:bool):
+        if self.parent_widget:
+            if expand_many:
+                self.expanding_many=True
+                if hasattr(self.parent_widget,"expanding_many"):
+                        self.parent_widget.expanding_many=True  
+            else:
+                self.expanding_many=False
+                if hasattr(self.parent_widget,"expanding_many"):
+                    self.parent_widget.expanding_many=False
+                if hasattr(self.parent_widget,"filter_service_apply"):
+                    self.parent_widget.filter_service_apply()          
 
 class DefaultFileActionProvider(TreeActionProvider):
 
@@ -132,6 +147,7 @@ class SearchFileActionProvider(TreeActionProvider):
         if count > self.max_depth_count:
             return count
         if self.parent_widget:
+            self._expand_many(True)
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am in ("dir","md5"):
                     if not node.loaded:
@@ -139,19 +155,23 @@ class SearchFileActionProvider(TreeActionProvider):
                     self.parent_widget.expand_node(node)
                     for child in node.children:
                         count = self._expand_tree(child,count)
+            self._expand_many(False)
         return count
     
     def _collapse_tree(self,node: TreeNode):
         "Expand all nodes under the node"
         if self.parent_widget:
+            self._expand_many(True)
             if hasattr(self.parent_widget,"collapse_node"):
                 self.parent_widget.collapse_node(node)
                 for child in node.children:
                     self._collapse_tree(child)
+            self._expand_many(False)
     
     def _select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True, count=0):
         "Expand all nodes under the node"
         if self.parent_widget:
+            self._expand_many(True)
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am in ("dir","md5"):
                     if count>self.max_depth_count:
@@ -167,6 +187,7 @@ class SearchFileActionProvider(TreeActionProvider):
                                                   count=count)
                 elif node.i_am == "file":
                     tree_manager.set_selected(node,selected)     
+            self._expand_many(False)
         return count       
 
     def get_actions(self, node: TreeNode, tree_manager: TreeManager) -> list[ExplorerAction]:
@@ -299,6 +320,7 @@ class BrowseFileActionProvider(TreeActionProvider):
             #     if node.i_am == "dir":
             #         # load node and its children
             #         self.parent_widget.load_node(node, max_level=node.level+1)
+            self._expand_many(True)
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am == "dir":
                     if not node.loaded:
@@ -308,8 +330,7 @@ class BrowseFileActionProvider(TreeActionProvider):
                         count = self._expand_tree(child,count)
                 elif node.i_am == "file" and self.mode =="dirs":
                     node.hidden = self.hide_files
-            if hasattr(self.parent_widget,"filter_service_apply"):
-                self.parent_widget.filter_service_apply()
+            self._expand_many(False)
             
         return count
     
@@ -319,21 +340,21 @@ class BrowseFileActionProvider(TreeActionProvider):
         self.set_hide_files(hide_files)
         for node in all_file_nodes:
             node.hidden = self.hide_files
-            
     
     def _collapse_tree(self,node: TreeNode):
         "Expand all nodes under the node"
         if self.parent_widget:
+            self._expand_many(True)
             if hasattr(self.parent_widget,"collapse_node"):
                 self.parent_widget.collapse_node(node)
                 for child in node.children:
                     self._collapse_tree(child)
-            if hasattr(self.parent_widget,"filter_service_apply"):
-                self.parent_widget.filter_service_apply()
+            self._expand_many(False)
     
     def _select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True, count=0):
         "Expand all nodes under the node"
         if self.parent_widget:
+            self._expand_many(True)
             # if hasattr(self.parent_widget,"load_node"):
             #     if node.i_am == "dir":
             #         # load node and its children
@@ -354,9 +375,12 @@ class BrowseFileActionProvider(TreeActionProvider):
                                                   selected=selected,
                                                   count=count)                    
                 elif node.i_am == "file" and self.mode == "files":
-                    tree_manager.set_selected(node,selected)   
+                    # select/deselect only visible nodes
+                    if node.hidden == False:
+                        tree_manager.set_selected(node,selected)                       
                 elif node.i_am == "file" and self.mode == "dirs":
                     node.hidden = self.hide_files
+            self._expand_many(False)
         return count       
 
     def get_actions(self, node: TreeNode, tree_manager: TreeManager) -> list[ExplorerAction]:
@@ -450,6 +474,8 @@ class RepDupActionProvider(SearchFileActionProvider):
     def _keep_only_this(self, node: TreeNode, tree_manager: TreeManager):
         """Select this file and deselect its siblings."""
         if node.i_am != "file" or node.parent is None:
+            return
+        if node.hidden:
             return
 
         group = node.parent

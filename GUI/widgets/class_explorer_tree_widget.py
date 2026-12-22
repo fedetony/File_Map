@@ -54,6 +54,7 @@ class ExplorerTreeWidget(QWidget):
         self.filter_provider = config.filter_provider
         self._current_nodes = []
         self.user_typing=False
+        self.expanding_many = False
         self._build_manager()
         self._build_model()
         self._build_ui()

@@ -9,6 +9,9 @@ from PyQt6.QtGui import QColor
 from models.class_enums_definitions import *
 from controllers.class_tree_node_manager import *
 from models.class_style_provider import *
+from models.class_action_provider import *
+from models.class_provider_engine import *
+from models.class_filter_provider import *
 from models.class_explorer_config import *
 import os
 
@@ -29,18 +32,10 @@ class ExplorerTreeModel(QAbstractItemModel):
     
     def __init__(self, config:ExplorerConfig, parent=None):
         super().__init__(parent)
-        self.config = config
-        self.root_node = self.config.root_node
-        self.provider_engine = self.config.provider
-        self.style_provider = self.config.tree_style
-        self.style = self.config.explorer_style
-        self.selection_mode = self.config.selection_mode
-        self.selection_by_type_mode=self.config.selection_by_type_mode
-        self.checkbox_mode=self.config.checkbox_mode
-        self.visibility_mode=self.config.visibility_mode
+        self.set_new_config(config)
         self.t_m = TreeManager(self.root_node)
         self.current_nodes = []
-        self.filter_provider = None
+        self.expanding_many = False
         self.set_lazy_loader_callback()
 
     # -------------------------------------------------
@@ -73,12 +68,12 @@ class ExplorerTreeModel(QAbstractItemModel):
         self.filter_provider.apply_from_widget(self.t_m)
     
     def _trigger_filtering(self, node: TreeNode):
+        if self.expanding_many:
+            return
         if self.filter_provider is not None:
-            hidden_ids, _ = self.filter_provider.apply_from_widget_to_node(
-                node,
+            hidden_ids, _ = self.filter_provider.apply_from_widget(
                 self.t_m
             )
-
             if self.config.lazy_loading:
                 self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
 
@@ -86,8 +81,10 @@ class ExplorerTreeModel(QAbstractItemModel):
 
     def _on_subtree_loaded(self, node: TreeNode):
         self.t_m.register_subtree(node)
-
-        if self.filter_provider is not None:
+        self.expanding_many= self.action_provider.expanding_many
+        # when expanding many full filter recalculation triggered once by action provider
+        # in the end of multiple expansion/collapse/load processes
+        if self.filter_provider is not None and not self.expanding_many:
             hidden_ids, _ = self.filter_provider.apply_from_widget_to_node(
                 node,
                 self.t_m
@@ -95,8 +92,8 @@ class ExplorerTreeModel(QAbstractItemModel):
 
             if self.config.lazy_loading:
                 self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
-
-        self.layoutChanged.emit()
+        if not self.expanding_many:
+            self.layoutChanged.emit()
     # -------------------------------------------------
     # Basic TreeModel
     # -------------------------------------------------
@@ -207,15 +204,17 @@ class ExplorerTreeModel(QAbstractItemModel):
     # Config and Styles
     # -------------------------------------------------
     def set_new_config(self,config:ExplorerConfig):
-        self.config=config
-        self.root_node = self.config.root_node
-        self.provider_engine = self.config.provider
-        self.style_provider = self.config.tree_style
-        self.style = self.config.explorer_style
-        self.selection_mode = self.config.selection_mode
-        self.selection_by_type_mode = self.config.selection_by_type_mode
-        self.checkbox_mode = self.config.checkbox_mode
-        self.visibility_mode = self.config.visibility_mode
+        self.config: ExplorerConfig = config
+        self.root_node: TreeNode = self.config.root_node
+        self.provider_engine: ProviderEngine = self.config.provider
+        self.action_provider: TreeActionProvider= self.config.action_provider
+        self.style_provider :TreeStyleProvider= self.config.tree_style
+        self.style: TreeStyle= self.config.explorer_style
+        self.selection_mode:SelectionMode = self.config.selection_mode
+        self.selection_by_type_mode:SelectionByTypeMode = self.config.selection_by_type_mode
+        self.checkbox_mode:CheckBoxMode = self.config.checkbox_mode
+        self.visibility_mode:VisibilityMode = self.config.visibility_mode
+        self.filter_provider: FilterProvider = self.config.filter_provider
 
     def set_new_explorer_style(self,style:TreeStyle):
         if isinstance(style,TreeStyle):
@@ -377,10 +376,9 @@ class ExplorerTreeModel(QAbstractItemModel):
         else:
             node.loaded = True
         # Register nodes and apply active filters
-        self._on_subtree_loaded(node)
-        # self.t_m.register_subtree(node)
-        # self.layoutChanged.emit()
-        
+        if not self.config.lazy_loading:
+            # triggered in lazy callback
+            self._on_subtree_loaded(node) 
 
     def load_directory(self, node):
         path = node.path
