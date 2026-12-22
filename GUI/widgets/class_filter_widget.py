@@ -64,6 +64,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from controllers.class_tree_node_manager import TreeNode, TreeManager
+from functional.class_icons import *
 
 
 from models.class_filter_data import FilterData
@@ -149,6 +150,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.filter_helper = filter_helper
         self.dialogs = Dialogs()
+        self.icons = Icons()
 
         # -------------------------------------------------
         # Filter manager
@@ -993,6 +995,9 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self._clear_filters()
 
         if self.is_filter_applied:
+            self.apply_button.setIcon(
+            self.icons.icon("filtersolid","darkgreen")
+            )
             self.apply_button.setText("ON")
             self.apply_button.setStyleSheet("""
                 QPushButton {
@@ -1005,8 +1010,10 @@ class TreeFilterWidget(QtWidgets.QWidget):
             """)
 
         else:
-
-            self.apply_button.setText("Apply Filters")
+            self.apply_button.setIcon(
+            self.icons.icon("filtersolid","blue")
+            )
+            self.apply_button.setText("OFF")
             self.apply_button.setStyleSheet("")
 
     def _apply_filters(self):
@@ -1191,16 +1198,17 @@ class TreeFilterWidget(QtWidgets.QWidget):
         # Apply button - vertical column
         # ----------------------------------------------------
 
-        self.apply_button = QtWidgets.QPushButton("Apply Filters")
-
+        self.apply_button = QtWidgets.QPushButton("OFF")
         self.apply_button.setCheckable(True)
-
-        self.apply_button.setFixedWidth(32)
+        self.apply_button.setFixedWidth(55)
 
         self.apply_button.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Fixed,
             QtWidgets.QSizePolicy.Policy.Expanding
         )
+        self.apply_button.setIcon(
+            self.icons.icon("filtersolid","blue")
+            )
 
         self.apply_button.setToolTip("Enable / Disable filters")
 
@@ -1247,7 +1255,9 @@ class TreeFilterWidget(QtWidgets.QWidget):
         )
 
         self.load_history_button = QtWidgets.QPushButton("Load")
+        self.load_history_button.setIcon(self.icons.icon("open file"))
         self.save_history_button = QtWidgets.QPushButton("Save")
+        self.save_history_button.setIcon(self.icons.icon("save file"))
 
         history_exporter_layout.addWidget(
             self.load_history_button
@@ -1284,11 +1294,6 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self._expression_tree = None
             self._expression_valid = True
             self._expression_error = ""
-
-            # self.expression_status.setText(
-            #     "○ No expression defined. All nodes are visible."
-            # )
-            # self.apply_button.setChecked(True)
             self.validationChanged.emit(True, "")
             return True
 
@@ -1299,13 +1304,6 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self._expression_tree = expression
             self._expression_valid = True
             self._expression_error = ""
-
-            # self.expression_status.setText(
-            #     "✓ Expression is valid."
-            # )
-
-            # self.apply_button.setChecked(True)
-
             self.validationChanged.emit(True, "")
 
             return True
@@ -1315,13 +1313,6 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self._expression_tree = None
             self._expression_valid = False
             self._expression_error = str(exc)
-
-            # self.expression_status.setText(
-            #     f"✗ Invalid expression: {exc}"
-            # )
-
-            # self.apply_button.setChecked(False)
-
             self.validationChanged.emit(False, str(exc))
 
             return False

@@ -11,6 +11,7 @@ from controllers.class_node_filter_manager import (
 )
 
 from widgets.class_optionpopup_widget import OptionPopup
+from functional.class_icons import *
 
 LOGICAL_OPERATORS = [
     "&&",
@@ -257,6 +258,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         self._max_history = 50
         self.show_available_filters=False
         self.show_exporter = False
+        self.icons = Icons()
         
         self._build_ui()
         self.history_popup = OptionPopup(
@@ -289,6 +291,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
         self.show_filters_button = QtWidgets.QToolButton()
         self.show_filters_button.setText("Filters")
+        self.show_filters_button.setIcon(self.icons.icon("filter", "blue"))
         self.show_filters_button.setToolTip(
             "Manage Available filters"
         )
@@ -313,21 +316,25 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         #self.parse_button = QtWidgets.QPushButton("Build")
         self.parse_button = QtWidgets.QToolButton()
         self.parse_button.setText("Build")
+        self.parse_button.setIcon(self.icons.icon("paper airplane solid","#1c71d8",))
         self.parse_button.setToolTip(
             "Build filter expression"
         )
 
         self.history_button = QtWidgets.QToolButton()
         self.history_button.setText("History")
+        self.history_button.setIcon(self.icons.icon("archive box arrow down", "#ff7800"))
+        
         self.history_button.setToolTip(
             "Load a previous expression"
         )
         self.exporter_button = QtWidgets.QToolButton()
         self.exporter_button.setText("Export")
+        self.exporter_button.setIcon(self.icons.icon("chevron double down solid", "#ff7800"))
         self.exporter_button.setToolTip(
             "Export/Import filters and history"
         )
-
+        
         input_layout.addWidget(self.show_filters_button)
         input_layout.addWidget(self.expression_label)
         input_layout.addWidget(self.text_editor, 1)
@@ -362,6 +369,8 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         
         self.clear_history_button = QtWidgets.QToolButton()
         self.clear_history_button.setText("Clear")
+        self.clear_history_button.setIcon(self.icons.icon("archive box x mark", "#ff0800"))
+        
         self.clear_history_button.setToolTip(
             "Clear history"
         )
@@ -1056,6 +1065,10 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     
     def _show_available_filters(self):
         self.show_available_filters = not self.show_available_filters
+        color = "green" if self.show_available_filters else "blue"
+        self.show_filters_button.setIcon(
+            self.icons.icon("filter", color)
+        )
         self.showAvailableFilters.emit(self.show_available_filters)
     
     def _clear_history(self):
@@ -1064,6 +1077,10 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
     def _show_exporter(self):
         self.show_exporter = not self.show_exporter
+        if self.show_exporter:
+            self.exporter_button.setIcon(self.icons.icon("chevron double up solid", "#ff7800"))
+        else:
+            self.exporter_button.setIcon(self.icons.icon("chevron double down solid", "#ff7800"))
         self.showExporter.emit(self.show_exporter)
 
     def _toggle_expression_tree(self, checked):
