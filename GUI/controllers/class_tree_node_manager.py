@@ -29,6 +29,7 @@ class TreeNode:
         self.selectable = True
         self.selected_count = 0
         # future filtering support
+        self.filtered = False
         self.hidden = False
         self.locked = False
         # lazy loading
@@ -154,6 +155,35 @@ class TreeManager:
             for anode in bloodline
             if anode.parent is not None
         )
+
+    # ---------------------------------------------------
+    # Filtered helpers
+    # ---------------------------------------------------
+    def has_filtered_descendants(self,node:TreeNode):
+        if not self.check_node(node): return
+        for child in node.children:
+            if child.filtered:
+                return True
+            for gch in child.children:
+                if self.has_filtered_descendants(gch):
+                    return True
+        return False
+    
+    def has_unfiltered_descendants(self,node:TreeNode):
+        if not self.check_node(node): return
+        for child in node.children:
+            if not child.filtered:
+                return True
+            for gch in child.children:
+                if self.has_unfiltered_descendants(gch):
+                    return True
+        return False
+    
+    def filter_descendants(self, node:TreeNode, state: bool):
+        if not self.check_node(node): return
+        node.filtered = state
+        for child in node.children:
+            self.filter_descendants(child, state)
 
     # ---------------------------------------------------
     # Visible helpers

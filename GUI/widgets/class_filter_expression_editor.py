@@ -243,6 +243,7 @@ class FilterExpressionEditor(QtWidgets.QWidget):
     clearHistory = QtCore.pyqtSignal()
     showAvailableFilters = QtCore.pyqtSignal(bool)
     showExporter = QtCore.pyqtSignal(bool)
+    filteredVisibility = QtCore.pyqtSignal(bool)
 
     def __init__(
         self,
@@ -358,14 +359,18 @@ class FilterExpressionEditor(QtWidgets.QWidget):
             QtCore.Qt.TextFormat.RichText
         )
 
-        self.show_tree_checkbox = QtWidgets.QCheckBox(
-            "Show tree"
-        )
+        self.show_expression_tree_checkbox = QtWidgets.QCheckBox("Expression tree")
+        self.show_expression_tree_checkbox.setIcon(self.icons.icon("numbered list", "#1c71d8"))
+        self.show_expression_tree_checkbox.setChecked(False)
 
-        self.show_tree_checkbox.setChecked(False)
+        self.visibility_checkbox = QtWidgets.QCheckBox("Hide Filtered")
+        self.visibility_checkbox.setChecked(False)
+        self.visibility_checkbox.setIcon(self.icons.icon("eye solid", "#1c71d8"))
+        self.visibility_checkbox.setToolTip("Visibility of filtered items")
+
+        validation_layout.addWidget(self.visibility_checkbox)
         validation_layout.addWidget(self.validation_label,1)
-
-        validation_layout.addWidget(self.show_tree_checkbox)
+        validation_layout.addWidget(self.show_expression_tree_checkbox)
         
         self.clear_history_button = QtWidgets.QToolButton()
         self.clear_history_button.setText("Clear")
@@ -421,8 +426,12 @@ class FilterExpressionEditor(QtWidgets.QWidget):
 
         self.text_editor.installEventFilter(self)
 
-        self.show_tree_checkbox.toggled.connect(
+        self.show_expression_tree_checkbox.toggled.connect(
             self._toggle_expression_tree
+        )
+
+        self.visibility_checkbox.toggled.connect(
+            self._toggle_filtered_visibility
         )
 
         self.history_button.clicked.connect(
@@ -1082,6 +1091,9 @@ class FilterExpressionEditor(QtWidgets.QWidget):
         else:
             self.exporter_button.setIcon(self.icons.icon("chevron double down solid", "#ff7800"))
         self.showExporter.emit(self.show_exporter)
+
+    def _toggle_filtered_visibility(self, checked):
+        self.filteredVisibility.emit(checked)
 
     def _toggle_expression_tree(self, checked):
         self.tree.setVisible(checked)

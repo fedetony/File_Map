@@ -272,7 +272,7 @@ class DefaultFilterProvider(FilterProvider):
         f_h.set_tree_manager(tree_manager)
         if self.widget.is_filter_applied:  
             return f_h.apply_incremental(node)           
-        else:
+        else:            
             return f_h.clear()
     
         

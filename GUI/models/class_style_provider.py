@@ -100,6 +100,7 @@ class NodeVisualState(Enum):
     LOCKED = auto()
     HIDDEN = auto()
     EXIST = auto()
+    FILTERED = auto()
 
 class TreeStyle:
     # Base to be overwritten
@@ -128,6 +129,9 @@ class TreeStyleProvider:
     
     def get_node_state(self,node:TreeNode):
 
+        if node.hidden:
+            return NodeVisualState.HIDDEN
+        
         if node.locked:
             return NodeVisualState.LOCKED
 
@@ -137,11 +141,11 @@ class TreeStyleProvider:
         if node.selected_children:
             return NodeVisualState.BLOODLINE
         
+        if node.filtered:
+            return NodeVisualState.FILTERED
+        
         if node.i_exist:
             return NodeVisualState.EXIST
-        
-        if node.hidden:
-            return NodeVisualState.HIDDEN
 
         return NodeVisualState.NORMAL
 
@@ -272,6 +276,8 @@ class DefaultTreeStyle(TreeStyleProvider):
                     return QColor("orange")
                 if state == NodeVisualState.HIDDEN:
                     return QColor("gray")
+                if state == NodeVisualState.FILTERED:
+                    return QColor("gray")
 
         if role == Qt.ItemDataRole.FontRole: 
             font = QFont()
@@ -284,6 +290,9 @@ class DefaultTreeStyle(TreeStyleProvider):
 
             if state == NodeVisualState.LOCKED:
                 font.setItalic(True)
+            
+            if state == NodeVisualState.FILTERED:
+                font.setStrikeOut(True)
 
             return font
         
@@ -365,6 +374,13 @@ class DBSelectionTreeStyle(TreeStyleProvider):
                     return QColor("#A6ADB5")  # muted blue-gray
                 else:
                     return QColor("#C4C8CE")  # soft neutral gray
+            
+            # FILTERED
+            if state == NodeVisualState.FILTERED:
+                if node.i_exist:
+                    return QColor("#6E7D8F")  # muted blue-gray
+                else:
+                    return QColor("#393B3F")  # some darker gray
 
             # Selected
             if state == NodeVisualState.SELECTED:
@@ -539,6 +555,9 @@ class RepDupTreeStyle(TreeStyleProvider):
 
             if state == NodeVisualState.HIDDEN:
                 return QColor("#A6C4AE") if node.i_exist else QColor("#B8B8D9")
+            
+            if state == NodeVisualState.FILTERED:
+                return QColor("#7F8D83") if node.i_exist else QColor("#5C5C85")
 
             # # Unreviewed items get a subtle amber text color
             # if node.id not in self.reviewed_ids:

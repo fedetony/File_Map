@@ -850,31 +850,6 @@ class TreeFilterHelper:
             parent = parent.parent
         return changed, results
 
-    # def apply_single_node(self, node:TreeNode, recursive=True):
-    #     if node is None:
-    #         return False
-    #     if node.i_am != "file":
-    #         if recursive:
-    #             for child in node.children:
-    #                 self.apply_single_node(child, recursive=True)
-    #         if not node.loaded:
-    #             return False
-    #         if node.hidden is None:
-    #             return False
-    #         if node.i_am in self.do_not_apply_to_nodes_type:
-    #             return False
-    #         if node.id in self.default_hidden_ids:
-    #             return False
-    #         if self.tree_manager.has_visible_descendants(node):
-    #             return False
-    #         if self.tree_manager.has_descendant_by_attribute(node, "loaded", False):
-    #             return False
-        
-    #     matched = self.matches(node)
-    #     self._update_visibility(node, matched)
-
-    #     return matched
-
     # ---------------------------------------------------------
     # BASELINE
     # ---------------------------------------------------------
@@ -968,18 +943,8 @@ class TreeFilterHelper:
             if hidden:
                 hidden_list.append(node.id)
 
-        for node in has_chidren:
-            # if not node.loaded:
-            #     continue
-            # if node.hidden is None:
-            #     continue
-            # if node.i_am in self.do_not_apply_to_nodes_type:
-            #     continue
-            # if node.id in self.default_hidden_ids:
-            #     continue
+        for node in has_chidren:  
             if self.tree_manager.has_descendant_by_attribute(node,"loaded",False):
-            # unloaded_list=self.tree_manager.get_children_by_attribute(node,"loaded",False)
-            # if len(unloaded_list)>0:
                 continue
 
             visible_files = False

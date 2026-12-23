@@ -46,7 +46,7 @@ class ExplorerTreeModel(QAbstractItemModel):
             return False
         if self.config.visibility_mode == VisibilityMode.NON_VISIBLE:
             return node.hidden is not False
-        return False
+        return False            
     
     def set_filter_provider(self, filter_provider):
         self.filter_provider = filter_provider
@@ -64,12 +64,13 @@ class ExplorerTreeModel(QAbstractItemModel):
     def _apply_active_filters(self):
         if not getattr(self, "filter_provider", None):
             return
-
+        self.filter_provider.widget.clear_visibility()
         self.filter_provider.apply_from_widget(self.t_m)
     
     def _trigger_filtering(self, node: TreeNode):
         if self.expanding_many:
             return
+        self.filter_provider.widget.clear_visibility()
         if self.filter_provider is not None:
             hidden_ids, _ = self.filter_provider.apply_from_widget(
                 self.t_m

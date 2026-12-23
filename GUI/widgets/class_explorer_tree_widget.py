@@ -16,7 +16,8 @@ from PyQt6.QtWidgets import (QAbstractItemView,
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from models.class_explorer_config import ExplorerConfig
-from models.class_enums_definitions import SelectionByTypeMode, SelectionMode, CheckBoxMode
+from models.class_enums_definitions import (SelectionByTypeMode, SelectionMode, 
+                                            CheckBoxMode, VisibilityMode)
 from models.class_explorer_tree_model import ExplorerTreeModel, TreeNode, TreeColumn
 from models.class_action_provider import DefaultFileActionProvider
 from models.class_lazy_loader import LazyLoaderProvider
@@ -25,8 +26,6 @@ from widgets.class_optionpopup_widget import OptionPopup
 from widgets.class_export_widget import ExportWidget
 
 from controllers.class_tree_node_manager import (TreeManager)
-
-# from models.class_filter_provider import DefaultFilterProvider, FilterProvider
 
 
 class ExplorerTreeWidget(QWidget):
@@ -44,6 +43,7 @@ class ExplorerTreeWidget(QWidget):
     exportFieldsChanged = pyqtSignal(list)
     exportSelectionChanged = pyqtSignal(tuple)
     exportFormatChanged = pyqtSignal(tuple)
+    filtersApplied = pyqtSignal(bool)
 
     def __init__(self, config: ExplorerConfig, parent=None):
         super().__init__(parent)
@@ -177,6 +177,9 @@ class ExplorerTreeWidget(QWidget):
 
         self.main_layout.addWidget(self.filter_widget, 0)
 
+        self.filter_widget.filtersApplied.connect(
+            self.filtersApplied.emit
+        )
         # -------------------------------------------------
         # Explorer tree
         # -------------------------------------------------
@@ -252,6 +255,16 @@ class ExplorerTreeWidget(QWidget):
         else:
             self.text_label.setText(str(new_text))
     
+    def show_filter_widget(self,show_fw=True):
+        if not self.config.show_filter:
+            return
+        if self.filter_widget is None:
+            return
+        if show_fw:
+            self.filter_widget.show()
+        else:
+            self.filter_widget.hide()
+
     def show_export_widget(self,show_ew=True):
         if show_ew:
             self.export_widget.show()
@@ -725,6 +738,10 @@ class ExplorerTreeWidget(QWidget):
         if self.filter_widget is None:
             return
         
+        self.filter_widget.filteredVisibility.connect(
+            self.hide_filtered
+        )
+
         self.filter_widget.filtersChanged.connect(
             self.filter_service_apply)
 
@@ -735,6 +752,7 @@ class ExplorerTreeWidget(QWidget):
             self.filter_service_apply)
     
     def filter_service_apply(self,do_refresh=True):
+        self.filter_provider.widget.clear_visibility()
         hidden_id_list,_=self.filter_provider.apply_from_widget(self.t_m)
         if self.config.lazy_loading:
             lazy = self.config.lazy_loader
@@ -743,9 +761,23 @@ class ExplorerTreeWidget(QWidget):
             self.refresh()
     
     def filter_service_apply_to_node(self,node:TreeNode,do_refresh=True):
+        self.filter_provider.widget.clear_visibility()
         hidden_id_list,_=self.filter_provider.apply_from_widget_to_node(node,self.t_m)
         if self.config.lazy_loading:
             lazy = self.config.lazy_loader
             lazy.hidden=hidden_id_list
         if do_refresh:
             self.refresh()
+    
+    def hide_filtered(self,hide:bool):
+        hidden_nodes_list=self.t_m.get_hidden_nodes()
+        for node in hidden_nodes_list:    
+            index = self.model.get_index_from_node(node)
+            if index.isValid():
+                    already_hidden = self.model.is_node_visibly_hidden(node) 
+                    hidden = not already_hidden and hide
+                    self.tree.setRowHidden(
+                        index.row(),
+                        index.parent(),
+                        hidden
+                    )

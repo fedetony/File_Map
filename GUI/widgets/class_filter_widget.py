@@ -139,6 +139,8 @@ class TreeFilterWidget(QtWidgets.QWidget):
     applyRequested = QtCore.pyqtSignal()
     expressionChanged = QtCore.pyqtSignal(object)
     validationChanged = QtCore.pyqtSignal(bool, str)
+    filtersApplied = QtCore.pyqtSignal(bool)
+    filteredVisibility = QtCore.pyqtSignal(bool)
 
     def __init__(
         self,
@@ -297,6 +299,10 @@ class TreeFilterWidget(QtWidgets.QWidget):
 
         self.expression_editor.showAvailableFilters.connect(
             self._show_available_filters
+        )
+
+        self.expression_editor.filteredVisibility.connect(
+            self.filteredVisibility.emit
         )
 
         # ----------------------------------------------------
@@ -995,9 +1001,7 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self._clear_filters()
 
         if self.is_filter_applied:
-            self.apply_button.setIcon(
-            self.icons.icon("filtersolid","darkgreen")
-            )
+            self.apply_button.setIcon(self.icons.icon("filtersolid","darkgreen"))
             self.apply_button.setText("ON")
             self.apply_button.setStyleSheet("""
                 QPushButton {
@@ -1011,10 +1015,25 @@ class TreeFilterWidget(QtWidgets.QWidget):
 
         else:
             self.apply_button.setIcon(
-            self.icons.icon("filtersolid","blue")
-            )
+            self.icons.icon("filtersolid","blue"))
             self.apply_button.setText("OFF")
             self.apply_button.setStyleSheet("")
+        self.filtersApplied.emit(self.is_filter_applied)
+        self._set_visibility()
+
+    def _set_visibility(self):
+        visibility= self.expression_editor.visibility_checkbox.isChecked()
+        if visibility:
+            self.filteredVisibility.emit(visibility and self.is_filter_applied)
+        else:
+            self.filteredVisibility.emit(False)
+    
+    def clear_visibility(self):
+        self.filteredVisibility.emit(False)
+    
+    def external_toggle_apply_filters(self):
+        checked = self.is_filter_applied #self.apply_button.isChecked()
+        self._on_apply_toggled(not checked)
 
     def _apply_filters(self):
         self.is_filter_applied=False

@@ -336,10 +336,12 @@ class BrowseFileActionProvider(TreeActionProvider):
     
     def hide_all_files(self, tree_manager: TreeManager,hide_files:bool):
         """hides/shows all files loaded"""
+        #self._expand_many(True)
         all_file_nodes=tree_manager.get_nodes_by_attribute("i_am","file")
         self.set_hide_files(hide_files)
         for node in all_file_nodes:
             node.hidden = self.hide_files
+        #self._expand_many(False)
     
     def _collapse_tree(self,node: TreeNode):
         "Expand all nodes under the node"
