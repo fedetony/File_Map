@@ -111,6 +111,7 @@ class RepeatedDuplicateResultDialog(QtWidgets.QDialog):
 
         # Current group selected in the table.
         self.current_group_index = None
+        self.current_group_md5 = None
         self.selection_policy = "none"
         self.on_click_selection_policy = False
 
@@ -142,6 +143,7 @@ class RepeatedDuplicateResultDialog(QtWidgets.QDialog):
                                              )
 
         self.build_ui()
+        self.results_etw.show_filter_widget(self.is_filter_showing)
         self.populate_table()
 
     # ==============================================================
@@ -345,6 +347,7 @@ class RepeatedDuplicateResultDialog(QtWidgets.QDialog):
         
         
         self.results_etw.currentSelectionChanged.connect(self._on_tree_selection_changed)
+        self.results_etw.filtersApplied.connect(self.filters_applied)
         # # Exporter widget
         # self._set_export_default_configuration()
 
@@ -444,9 +447,26 @@ class RepeatedDuplicateResultDialog(QtWidgets.QDialog):
         self.btn_create_keeprem_maps = QtWidgets.QPushButton("Create Keep/Remove Maps")
 
         self.btn_export = QtWidgets.QPushButton("Export")
+        self.toggle_filters = QtWidgets.QToolButton()
+        self.toggle_filters.setIcon(self.icons.icon("filtersolid","blue"))
+        self.toggle_filters.setAutoRaise(True)
+        self.toggle_filters.setEnabled(True)
+        self.toggle_filters.setFixedWidth(32)
+        self.toggle_filters.setToolTip("Enable/disable Filters")
+        self.toggle_filters.clicked.connect(self.apply_filters)
+        
+        self.filter_button = QtWidgets.QPushButton("Filter Tree")
+        self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+        self.is_filter_showing = False
+        self.filter_button.clicked.connect(self._toggle_filter_show)
+
         self.btn_close = QtWidgets.QPushButton("Close")
-        button_layout.addWidget(self.btn_create_keeprem_maps)
+        button_layout.addWidget(self.toggle_filters)
+        button_layout.addWidget(self.filter_button)
         button_layout.addWidget(self.btn_export)
+        button_layout.addSpacing(30)
+        button_layout.addWidget(self.btn_create_keeprem_maps)
+        
 
         button_layout.addStretch(1)
 
@@ -1265,6 +1285,29 @@ class RepeatedDuplicateResultDialog(QtWidgets.QDialog):
 
         return set(self.selected_occurrences)
     
+    def apply_filters(self):
+        if self.results_etw.filter_widget:
+            self.results_etw.filter_widget.external_toggle_apply_filters()
+    
+    def filters_applied(self,is_filter_applied:bool):
+        self.is_filter_applied=is_filter_applied
+        if is_filter_applied:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","darkgreen"))
+        else:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","blue"))
+
+    def _toggle_filter_show(self):
+        if self.is_filter_showing:
+            self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+            self.is_filter_showing = False
+        else:
+            self.filter_button.setIcon(self.icons.icon("eye slash solid", "#1c71d8"))
+            self.is_filter_showing = True
+        self.results_etw.show_filter_widget(self.is_filter_showing)
+
+    
 
 class PropertiesTreeWidget:
     def __init__(
@@ -1997,7 +2040,7 @@ class RepeatedDuplicateSetter:
         self.result_dbmap_pair=rep_dup_result_dbmap_pair or ("","")
         self.groups = result or {} # dict {md5: [(db_map_index, record_id), ...]}
         self.parent = parent
-        self.config = None
+        self.config:ExplorerConfig = None
         self.dlg = None
         self.db_map_pair_list = db_map_pair_list
 
@@ -2023,6 +2066,8 @@ class RepeatedDuplicateSetter:
                 self.config.explorer_style = DefaultExplorerStyle() # text, tooltips, icons
         if not isinstance(self.config.tree_style,TreeStyleProvider):
             self.config.tree_style = DefaultTreeStyle() # role formatting by node, treemanager
+        if not self.config.provider:
+            self.config.provider =  DefaultProviderEngine()
 
 
     def _set_repeated_config(self):

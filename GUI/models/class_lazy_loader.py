@@ -19,7 +19,7 @@ class LazyLoaderProvider:
     locked = []
     hidden = []
     blank = []
-    filtered_hidden_ids=set()
+    filtered_ids=set()
     tree_manager=None
     on_node_loaded: Callable | None = None
     on_node_already_loaded: Callable | None = None
@@ -30,10 +30,10 @@ class LazyLoaderProvider:
     visibilitymode=VisibilityMode.VISIBLE
 
     def _is_hidden(self, node: TreeNode):
-        return (
-            node.id in self.hidden
-            or node.id in self.filtered_hidden_ids
-        )
+        return (node.id in self.hidden)
+    
+    def _is_filtered(self, node: TreeNode):
+        return (node.id in self.filtered_ids)
 
     def set_on_node_loaded(self, callback: Callable):
         self.on_node_loaded = callback
@@ -66,6 +66,9 @@ class LazyLoaderProvider:
     
     def set_hidden(self,hidden_list:list):
         self.hidden=hidden_list
+    
+    def set_filtered(self,filtered_list:list):
+        self.filtered_ids=set(filtered_list)
     
     def set_blank(self,blank_list:list):
         self.blank=blank_list
@@ -502,6 +505,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
@@ -514,6 +518,7 @@ class DatabaseLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
@@ -750,6 +755,7 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
@@ -762,6 +768,7 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
@@ -1047,6 +1054,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:
@@ -1059,6 +1067,7 @@ class RepeatedLazyLoader(LazyLoaderProvider):
         child.selectable = self._node_selectable(child)
         # Hidden or blank
         # True -> will appear disabled, None -> will appear the space blank,
+        child.filtered =  self._is_filtered(child)
         if self._is_hidden(child):
             child.hidden = True
         elif child.id in self.blank:

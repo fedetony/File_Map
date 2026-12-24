@@ -29,6 +29,7 @@ class TreeColumn:
 class ExplorerTreeModel(QAbstractItemModel):
     userSelectionChanged = pyqtSignal(list)
     lazyLoading = pyqtSignal(bool)
+    hideFiltered = pyqtSignal()
     
     def __init__(self, config:ExplorerConfig, parent=None):
         super().__init__(parent)
@@ -42,9 +43,9 @@ class ExplorerTreeModel(QAbstractItemModel):
     # Filters
     # -------------------------------------------------
     def is_node_visibly_hidden(self, node: TreeNode) -> bool:
-        if self.config.visibility_mode == VisibilityMode.VISIBLE:
+        if self.visibility_mode == VisibilityMode.VISIBLE:
             return False
-        if self.config.visibility_mode == VisibilityMode.NON_VISIBLE:
+        if self.visibility_mode == VisibilityMode.NON_VISIBLE:
             return node.hidden is not False
         return False            
     
@@ -72,11 +73,12 @@ class ExplorerTreeModel(QAbstractItemModel):
             return
         self.filter_provider.widget.clear_visibility()
         if self.filter_provider is not None:
-            hidden_ids, _ = self.filter_provider.apply_from_widget(
+            filtered_ids, _ = self.filter_provider.apply_from_widget(
                 self.t_m
             )
             if self.config.lazy_loading:
-                self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
+                self.config.lazy_loader.filtered_ids = set(filtered_ids)
+            self.hideFiltered.emit()
 
         self.layoutChanged.emit()
 
@@ -86,13 +88,13 @@ class ExplorerTreeModel(QAbstractItemModel):
         # when expanding many full filter recalculation triggered once by action provider
         # in the end of multiple expansion/collapse/load processes
         if self.filter_provider is not None and not self.expanding_many:
-            hidden_ids, _ = self.filter_provider.apply_from_widget_to_node(
+            filtered_ids, _ = self.filter_provider.apply_from_widget_to_node(
                 node,
                 self.t_m
             )
 
             if self.config.lazy_loading:
-                self.config.lazy_loader.filtered_hidden_ids = set(hidden_ids)
+                self.config.lazy_loader.filtered_ids = set(filtered_ids)
         if not self.expanding_many:
             self.layoutChanged.emit()
     # -------------------------------------------------
@@ -239,6 +241,9 @@ class ExplorerTreeModel(QAbstractItemModel):
         
         selectable = self.get_node_selectability(node)
         node.selectable = selectable
+
+        if node.filtered:
+            return Qt.ItemFlag.ItemIsEnabled
 
         if node.hidden:
             return Qt.ItemFlag.NoItemFlags

@@ -50,7 +50,7 @@
 # TreeManager.set_node_attribute()
 #        |
 #        v
-#    node.hidden
+#    node.filtered
 
 import sys, os
 import re
@@ -1019,9 +1019,9 @@ class TreeFilterWidget(QtWidgets.QWidget):
             self.apply_button.setText("OFF")
             self.apply_button.setStyleSheet("")
         self.filtersApplied.emit(self.is_filter_applied)
-        self._set_visibility()
+        self.set_visibility()
 
-    def _set_visibility(self):
+    def set_visibility(self):
         visibility= self.expression_editor.visibility_checkbox.isChecked()
         if visibility:
             self.filteredVisibility.emit(visibility and self.is_filter_applied)

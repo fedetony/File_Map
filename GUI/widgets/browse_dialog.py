@@ -177,6 +177,7 @@ class BrowseDialogSetter:
         lazy_class.set_hidden(lazy_defaults.get("hidden",[]))
         lazy_class.set_blank(lazy_defaults.get("blank",[]))
         lazy_class.set_locked(lazy_defaults.get("locked",[]))
+        lazy_class.set_filtered(lazy_defaults.get("filtered",[]))
 
         config.lazy_loader = lazy_class
         config.provider = DefaultProviderEngine() # functions for behavior
@@ -214,7 +215,7 @@ class BrowseDialog(QtWidgets.QDialog):
         self.modding_info = modding_info
         self.mode = self.modding_info.get("mode")
         self.worker_manager = worker_manager
-        self.explorer_config = explorer_config
+        self.explorer_config = explorer_config        
         self.icons=Icons()
         self.text_renderer = TextRenderer()
     
@@ -232,13 +233,16 @@ class BrowseDialog(QtWidgets.QDialog):
         self.build_ui()
         # Hide files
         if self.mode == "dirs":
+            self.visibility_mode = VisibilityMode.NON_VISIBLE
             self.show_hide_files(self.hide_files_cb.checkState())
             icon_name = "tree"
         elif self.mode == "files":
+            self.visibility_mode = VisibilityMode.VISIBLE
             self.hide_files_cb.setChecked(False)
             self.show_hide_files(self.hide_files_cb.checkState())
             icon_name = "dir explore"
         self.setWindowIcon(self.icons.icon(icon_name))
+        self.br_tree.show_filter_widget(self.is_filter_showing)
 
     def build_ui(self):
 
@@ -840,33 +844,20 @@ class BrowseDialog(QtWidgets.QDialog):
     
     def show_hide_files(self, checkstate):
         self.hide_files = (checkstate == Qt.CheckState.Checked)
-        tm=self.br_tree.t_m
-        ap=self.br_tree.action_provider
-        if isinstance(ap,BrowseFileActionProvider):
-            ap.hide_all_files(tm,self.hide_files)
-        self.set_nodes_hidden_in_treeview(tm.root)
+
+        tm = self.br_tree.t_m
+        ap = self.br_tree.action_provider
+
+        if isinstance(ap, BrowseFileActionProvider):
+            ap.hide_all_files(tm, self.hide_files)
+
+        self.br_tree.hide_files_state = self.hide_files
+
+        # Recalculate combined visibility
+        self.br_tree.set_nodes_hidden_in_treeview(tm.root)
+
+        # Exporter configuration is independent of tree visibility
         self._configure_export_widget()
-    
-    def is_node_visibly_hidden(self, node: TreeNode) -> bool:
-        if self.config.visibility_mode == VisibilityMode.VISIBLE:
-            return False
-        if self.config.visibility_mode == VisibilityMode.NON_VISIBLE:
-            return node.hidden is not False
-
-        return False
-
-    def set_nodes_hidden_in_treeview(self, node: TreeNode):
-        index = self.br_tree.model.get_index_from_node(node)
-        if index.isValid():
-            hidden = self.br_tree.model.is_node_visibly_hidden(node)
-            self.br_tree.tree.setRowHidden(
-                index.row(),
-                index.parent(),
-                hidden
-            )
-
-        for ch_node in node.children:
-            self.set_nodes_hidden_in_treeview(ch_node)
     
     def _on_node_expanded(self,is_expand:bool):
         self.show_hide_files(self.hide_files_cb.checkState())
@@ -874,28 +865,4 @@ class BrowseDialog(QtWidgets.QDialog):
     def _on_current_selection_changed(self,current_selection_list:list):
         if current_selection_list and isinstance(current_selection_list,list): 
             self._set_statistics_node(current_selection_list[0])
-
-        
-    
-    
-
-            
-
-
-
-
-        
-            
-
-        
-        
-
-
-
-
-
-
-
-
-
 

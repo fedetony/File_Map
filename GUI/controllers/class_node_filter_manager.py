@@ -713,7 +713,7 @@ class TreeFilterHelper:
 
         # apply definitions
         self.do_not_apply_to_nodes_type=["dir"]
-        self.default_hidden_ids=[]
+        self.default_filtered_ids=[]
 
     def set_tree_manager(self, tree_manager):
         self.tree_manager = tree_manager
@@ -807,7 +807,7 @@ class TreeFilterHelper:
         if node.i_am != "file":
             if node.i_am in self.do_not_apply_to_nodes_type:
                 return
-            if node.id in self.default_hidden_ids:
+            if node.id in self.default_filtered_ids:
                 return
             # if self.tree_manager.has_visible_descendants(node):
             #     return
@@ -819,19 +819,19 @@ class TreeFilterHelper:
 
         matched = self.matches(node)
         results[node.id] = matched
-        old_hidden = node.hidden
+        old_filtered = node.filtered
 
         # apply 
-        hidden = not results[node.id]
+        filtered = not results[node.id]
         self.tree_manager.set_node_attribute(
             node.id,
-            "hidden",
-            hidden,
+            "filtered",
+            filtered,
         )
 
         self._update_visibility(node, matched)
 
-        if old_hidden != node.hidden:
+        if old_filtered != node.filtered:
             changed.append(node.id)
     
     def apply_incremental(self, node):
@@ -854,16 +854,16 @@ class TreeFilterHelper:
     # BASELINE
     # ---------------------------------------------------------
 
-    def _remember_visibility(self, node):
+    def _remember_visibility(self, node:TreeNode):
 
         if node.id not in self._visibility_baseline:
-            self._visibility_baseline[node.id] = node.hidden
+            self._visibility_baseline[node.id] = node.filtered
 
     # ---------------------------------------------------------
     # VISIBILITY
     # ---------------------------------------------------------
 
-    def _update_visibility(self, node, matched):
+    def _update_visibility(self, node:TreeNode, matched):
         if node.hidden is None:
             return
         self._remember_visibility(node)
@@ -874,7 +874,7 @@ class TreeFilterHelper:
 
         self.tree_manager.set_node_attribute(
             node.id,
-            "hidden",
+            "filtered",
             value,
         )
 
@@ -904,7 +904,7 @@ class TreeFilterHelper:
         self._active = True
 
         results = {}
-        hidden_list=[]
+        filtered_list=[]
 
         for node in nodes:
 
@@ -920,7 +920,7 @@ class TreeFilterHelper:
             if not node.loaded:
                 continue
             # Placeholder nodes are not modified.
-            if node.hidden is None:
+            if node.filtered is None:
                 continue
             if node.i_am != "file":
                 # Keep containers as directories visible for extension filters.
@@ -928,20 +928,20 @@ class TreeFilterHelper:
                 # whether a particular node type is applicable.
                 if node.i_am in self.do_not_apply_to_nodes_type:
                     continue
-                if node.id in self.default_hidden_ids:
+                if node.id in self.default_filtered_ids:
                     continue
                 if node.child_count()>0:
                     has_chidren.append(node)
                     continue
             # apply 
-            hidden = not results[node.id]
+            filtered = not results[node.id]
             self.tree_manager.set_node_attribute(
                 node.id,
-                "hidden",
-                hidden,
+                "filtered",
+                filtered,
             )   
-            if hidden:
-                hidden_list.append(node.id)
+            if filtered:
+                filtered_list.append(node.id)
 
         for node in has_chidren:  
             if self.tree_manager.has_descendant_by_attribute(node,"loaded",False):
@@ -950,20 +950,20 @@ class TreeFilterHelper:
             visible_files = False
             file_list=self.tree_manager.get_children_by_attribute(node,"i_am","file")
             for file_node in file_list:
-                if file_node.hidden == False:
+                if file_node.filtered == False:
                     visible_files = True
             if visible_files:
                 continue
             # apply 
-            hidden = not results[node.id]
+            filtered = not results[node.id]
             self.tree_manager.set_node_attribute(
                 node.id,
-                "hidden",
-                hidden,
+                "filtered",
+                filtered,
             )   
-            if hidden:
-                hidden_list.append(node.id)
-        return hidden_list, results
+            if filtered:
+                filtered_list.append(node.id)
+        return filtered_list, results
 
     # ---------------------------------------------------------
     # PUBLIC APPLY
@@ -987,23 +987,13 @@ class TreeFilterHelper:
         for node in list(self.tree_manager.get_loaded_nodes()):
             if node.hidden is None:
                 continue
-            if node.hidden == False:
+            if node.filtered == False:
                 continue
             self.tree_manager.set_node_attribute(
                 node.id,
-                "hidden",
+                "filtered",
                 False)
 
-        # for node in list(self.tree_manager.get_loaded_nodes()):
-
-        #     if node.id not in self._visibility_baseline:
-        #         continue
-
-        #     self.tree_manager.set_node_attribute(
-        #         node.id,
-        #         "hidden",
-        #         self._visibility_baseline[node.id],
-        #     )
         self._visibility_baseline.clear()
         self._active = False
         return [],{}

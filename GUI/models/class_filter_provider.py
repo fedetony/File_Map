@@ -57,7 +57,7 @@ class DefaultFilterProvider(FilterProvider):
         self.fields = list(fields or FILTER_FIELDS)
         self.filters = {}
         self.expression = None
-        self.default_hidden: list[TreeNode] = []
+        self.default_filtered: list[TreeNode] = []
 
         self.fmap = None
         self.tree_manager = None
@@ -68,8 +68,8 @@ class DefaultFilterProvider(FilterProvider):
     # ==================================================
     # SETTERS
     # ==================================================
-    def set_default_hidden(self, default_hidden:list[TreeNode]):
-        self.default_hidden=default_hidden
+    def set_default_filtered(self, default_filtered:list[TreeNode]):
+        self.default_filtered=default_filtered
 
     def set_widget(self, widget):
         self.widget=widget

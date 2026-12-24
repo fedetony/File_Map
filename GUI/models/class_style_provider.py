@@ -128,7 +128,10 @@ class TreeStyleProvider:
         return None
     
     def get_node_state(self,node:TreeNode):
-
+        
+        if node.filtered:
+            return NodeVisualState.FILTERED
+        
         if node.hidden:
             return NodeVisualState.HIDDEN
         
@@ -141,8 +144,6 @@ class TreeStyleProvider:
         if node.selected_children:
             return NodeVisualState.BLOODLINE
         
-        if node.filtered:
-            return NodeVisualState.FILTERED
         
         if node.i_exist:
             return NodeVisualState.EXIST

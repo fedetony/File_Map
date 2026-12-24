@@ -233,6 +233,7 @@ class SearchDialog(QtWidgets.QDialog):
         self.resize(1600, 950)
 
         self.build_ui()
+        self.results_tree.show_filter_widget(self.is_filter_showing)
 
     def build_ui(self):
 
@@ -251,6 +252,14 @@ class SearchDialog(QtWidgets.QDialog):
         filter_group = QtWidgets.QGroupBox("🛠️ Tools and Filters")
 
         filter_layout = QtWidgets.QHBoxLayout(filter_group)
+
+        self.toggle_filters = QtWidgets.QToolButton()
+        self.toggle_filters.setIcon(self.icons.icon("filtersolid","blue"))
+        self.toggle_filters.setAutoRaise(True)
+        self.toggle_filters.setEnabled(True)
+        self.toggle_filters.setFixedWidth(32)
+        self.toggle_filters.setToolTip("Enable/disable Filters")
+        self.toggle_filters.clicked.connect(self.apply_filters)
 
         self.clear_search_icon = QtWidgets.QToolButton()
         self.clear_search_icon.setIcon(self.icons.icon("clear"))
@@ -275,6 +284,7 @@ class SearchDialog(QtWidgets.QDialog):
         self.show_md5_cb = QtWidgets.QCheckBox("Show MD5")
         self.show_md5_cb.setChecked(False)
 
+        filter_layout.addWidget(self.toggle_filters)
         filter_layout.addWidget(self.clear_search_icon)
         # filter_layout.addWidget(self.show_files_cb)
         # filter_layout.addWidget(self.show_folders_cb)
@@ -305,6 +315,7 @@ class SearchDialog(QtWidgets.QDialog):
         #self.results_tree.nodeDoubleClicked.connect(self._show_node_properties)
         self.results_tree.nodeClicked.connect(self._show_node_properties)
         self.results_tree.currentSelectionChanged.connect(self._on_current_selection_changed)
+        self.results_tree.filtersApplied.connect(self.filters_applied)
         # Exporter widget
         self._set_export_default_configuration()
 
@@ -366,6 +377,11 @@ class SearchDialog(QtWidgets.QDialog):
         self.selection_map_button.setIcon(self.icons.icon("selection map"))
         self.selection_map_button.clicked.connect(self._create_selection_map)
 
+        self.filter_button = QtWidgets.QPushButton("Filter Tree")
+        self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+        self.is_filter_showing = False
+        self.filter_button.clicked.connect(self._toggle_filter_show)
+
         self.export_button = QtWidgets.QPushButton("Export")
         self.export_button.setIcon(self.icons.icon("export"))
         self.is_export_showing = False
@@ -379,6 +395,7 @@ class SearchDialog(QtWidgets.QDialog):
 
         button_layout.addWidget(self.selection_map_button)
         button_layout.addWidget(self.export_button)
+        button_layout.addWidget(self.filter_button)
         # button_layout.addWidget(self.delete_button)
         # button_layout.addWidget(self.copy_button)
         button_layout.addStretch(1)
@@ -682,6 +699,28 @@ class SearchDialog(QtWidgets.QDialog):
     def _on_current_selection_changed(self,current_selection_list:list):
         if current_selection_list and isinstance(current_selection_list,list): 
             self._set_statistics_node(current_selection_list[0])
+
+    def apply_filters(self):
+        if self.results_tree.filter_widget:
+            self.results_tree.filter_widget.external_toggle_apply_filters()
+    
+    def filters_applied(self,is_filter_applied:bool):
+        self.is_filter_applied=is_filter_applied
+        if is_filter_applied:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","darkgreen"))
+        else:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","blue"))
+
+    def _toggle_filter_show(self):
+        if self.is_filter_showing:
+            self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+            self.is_filter_showing = False
+        else:
+            self.filter_button.setIcon(self.icons.icon("eye slash solid", "#1c71d8"))
+            self.is_filter_showing = True
+        self.results_tree.show_filter_widget(self.is_filter_showing)
 
     def _toggle_export_show(self):
         if self.is_export_showing:

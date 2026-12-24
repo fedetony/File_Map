@@ -290,6 +290,7 @@ class SelectionDialog(QtWidgets.QDialog):
         )
 
         self._create_ui()
+        self.fexp_widget.show_filter_widget(self.is_filter_showing)
 
         self.log_timer = QtCore.QTimer(self)
         self.log_timer.timeout.connect(self._flush_mapping_log)
@@ -354,7 +355,7 @@ class SelectionDialog(QtWidgets.QDialog):
         self.fexp_widget.userSelectionChanged.connect(self.on_selection_changed)
         self.fexp_widget.actionEvaluated.connect(self.on_action_evaluated)
         self.fexp_widget.lazyLoading.connect(self.on_lazy_loading)
-
+        self.fexp_widget.filtersApplied.connect(self.filters_applied)
         ##################################
         # Selected Treeview widget
         ##################################
@@ -434,7 +435,22 @@ class SelectionDialog(QtWidgets.QDialog):
             self.start_button.clicked.connect(start_action)
             self.stop_button.clicked.connect(stop_action)
 
+        self.toggle_filters = QtWidgets.QToolButton()
+        self.toggle_filters.setIcon(self.icons.icon("filtersolid","blue"))
+        self.toggle_filters.setAutoRaise(True)
+        self.toggle_filters.setEnabled(True)
+        self.toggle_filters.setFixedWidth(32)
+        self.toggle_filters.setToolTip("Enable/disable Filters")
+        self.toggle_filters.clicked.connect(self.apply_filters)
+        
+        self.filter_button = QtWidgets.QPushButton("Filter Tree")
+        self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+        self.is_filter_showing = False
+        self.filter_button.clicked.connect(self._toggle_filter_show)
+
         button_layout = QtWidgets.QHBoxLayout()
+        button_layout.addWidget(self.toggle_filters)
+        button_layout.addWidget(self.filter_button)
         button_layout.addStretch()
         button_layout.addWidget(self.shallow_chkb)
         button_layout.addWidget(self.start_button)
@@ -1324,6 +1340,29 @@ class SelectionDialog(QtWidgets.QDialog):
 
     def _on_target_changed(self,targets:list[MapTargetItem]):
         print(targets)
+
+    def apply_filters(self):
+        if self.fexp_widget.filter_widget:
+            self.fexp_widget.filter_widget.external_toggle_apply_filters()
+    
+    def filters_applied(self,is_filter_applied:bool):
+        self.is_filter_applied=is_filter_applied
+        if is_filter_applied:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","darkgreen"))
+        else:
+            self.toggle_filters.setIcon(
+                self.icons.icon("filtersolid","blue"))
+
+    def _toggle_filter_show(self):
+        if self.is_filter_showing:
+            self.filter_button.setIcon(self.icons.icon("eye solid","#1c71d8"))
+            self.is_filter_showing = False
+        else:
+            self.filter_button.setIcon(self.icons.icon("eye slash solid", "#1c71d8"))
+            self.is_filter_showing = True
+        self.fexp_widget.show_filter_widget(self.is_filter_showing)
+
 
 
 class MappingLogBuffer:

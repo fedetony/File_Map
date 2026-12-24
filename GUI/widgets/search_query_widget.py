@@ -10,7 +10,7 @@ from class_sql_search_query import SQLSearchGenerator, ALLOWED_DICT,ALLOWED_OPER
 ALLOWED_OPERATORS=list(ALLOWED_OPERATORS_DICT.keys())
 ALLOWED_OPERATIONS=list(ALLOWED_DICT.keys())
 from models.class_provider_engine import AC,AutocompletePathFile
-from widgets.class_explorer_tree_widget import OptionPopup
+from widgets.class_optionpopup_widget import OptionPopup
 
 from dataclasses import dataclass, field
 from typing import Any

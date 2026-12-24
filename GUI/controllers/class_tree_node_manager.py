@@ -502,6 +502,12 @@ class TreeManager:
     def get_hidden_nodes(self):
         return self.get_nodes_by_attribute("hidden",True)
     
+    def get_filtered_nodes(self):
+        return self.get_nodes_by_attribute("filtered",True)
+    
+    def get_unfiltered_nodes(self):
+        return self.get_nodes_by_attribute("filtered",False)
+    
     def get_node_path_by_id(self, node_id:int,sep: str = "/"):
         node = self.get_node_by_id(node_id)
         if node is None:

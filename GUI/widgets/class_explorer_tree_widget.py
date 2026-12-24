@@ -20,6 +20,7 @@ from models.class_enums_definitions import (SelectionByTypeMode, SelectionMode,
                                             CheckBoxMode, VisibilityMode)
 from models.class_explorer_tree_model import ExplorerTreeModel, TreeNode, TreeColumn
 from models.class_action_provider import DefaultFileActionProvider
+from models.class_provider_engine import DefaultProviderEngine
 from models.class_lazy_loader import LazyLoaderProvider
 from PyQt6.QtGui import QShortcut, QKeySequence
 from widgets.class_optionpopup_widget import OptionPopup
@@ -49,12 +50,14 @@ class ExplorerTreeWidget(QWidget):
         super().__init__(parent)
 
         self.config = config
-        self.provider = config.provider
+        self.provider = config.provider or DefaultProviderEngine()
         self.action_provider = config.action_provider
         self.filter_provider = config.filter_provider
         self._current_nodes = []
         self.user_typing=False
         self.expanding_many = False
+        self.hide_files_state = False
+        self.hide_filtered_state = False
         self._build_manager()
         self._build_model()
         self._build_ui()
@@ -256,8 +259,6 @@ class ExplorerTreeWidget(QWidget):
             self.text_label.setText(str(new_text))
     
     def show_filter_widget(self,show_fw=True):
-        if not self.config.show_filter:
-            return
         if self.filter_widget is None:
             return
         if show_fw:
@@ -730,14 +731,16 @@ class ExplorerTreeWidget(QWidget):
         self.filter_widget.setVisible(self.config.show_filter)
         if self.config.lazy_loading:
             lazy = self.config.lazy_loader
-            self.filter_widget.filter_helper.default_hidden_ids = lazy.hidden
+            self.filter_widget.filter_helper.default_filtered_ids = lazy.filtered_ids
 
         self.connect_filter_widget()
 
     def connect_filter_widget(self):
         if self.filter_widget is None:
             return
-        
+        self.model.hideFiltered.connect(
+            self.do_hide_filtered
+        )
         self.filter_widget.filteredVisibility.connect(
             self.hide_filtered
         )
@@ -754,6 +757,7 @@ class ExplorerTreeWidget(QWidget):
     def filter_service_apply(self,do_refresh=True):
         self.filter_provider.widget.clear_visibility()
         hidden_id_list,_=self.filter_provider.apply_from_widget(self.t_m)
+        self.do_hide_filtered()
         if self.config.lazy_loading:
             lazy = self.config.lazy_loader
             lazy.hidden=hidden_id_list
@@ -768,16 +772,57 @@ class ExplorerTreeWidget(QWidget):
             lazy.hidden=hidden_id_list
         if do_refresh:
             self.refresh()
+
+    def hide_filtered(self, hide: bool):
+        self.hide_filtered_state = hide
+        self.set_nodes_hidden_in_treeview(self.t_m.root)
+
+    def do_hide_filtered(self):
+        self.filter_provider.widget.set_visibility()
     
-    def hide_filtered(self,hide:bool):
-        hidden_nodes_list=self.t_m.get_hidden_nodes()
-        for node in hidden_nodes_list:    
-            index = self.model.get_index_from_node(node)
-            if index.isValid():
-                    already_hidden = self.model.is_node_visibly_hidden(node) 
-                    hidden = not already_hidden and hide
-                    self.tree.setRowHidden(
-                        index.row(),
-                        index.parent(),
-                        hidden
-                    )
+    def set_nodes_hidden_in_treeview(self, node: TreeNode):
+        index = self.model.get_index_from_node(node)
+        if index.isValid():
+            hidden = self.model.is_node_visibly_hidden(node)
+            # Browser visibility
+            if self.hide_files_state and node.i_am == "file":
+                hidden = True
+            # Filter visibility
+            if self.hide_filtered_state and node.filtered:
+                hidden = True
+            self.tree.setRowHidden(
+                index.row(),
+                index.parent(),
+                hidden
+            )
+        for ch_node in node.children:
+            self.set_nodes_hidden_in_treeview(ch_node)
+        
+    # def set_filtered_nodes_hidden_in_treeview(self, node: TreeNode, hide:bool):
+    #     index = self.model.get_index_from_node(node)
+    #     if index.isValid():
+    #         hidden = self.model.is_node_visibly_hidden(node)
+    #         hidden = not hidden and node.filtered and hide
+    #         self.tree.setRowHidden(
+    #             index.row(),
+    #             index.parent(),
+    #             hidden
+    #         )
+    #     for ch_node in node.children:
+    #         self.set_filtered_nodes_hidden_in_treeview(ch_node, hide)
+    
+    # def set_file_nodes_hidden_in_treeview(self, node: TreeNode, hide:bool):
+    #     index = self.model.get_index_from_node(node)
+    #     if index.isValid():
+    #         hidden = self.model.is_node_visibly_hidden(node)
+    #         hidden = not hidden and node.i_am == "file" and hide
+    #         self.tree.setRowHidden(
+    #             index.row(),
+    #             index.parent(),
+    #             hidden
+    #         )
+    #     for ch_node in node.children:
+    #         self.set_file_nodes_hidden_in_treeview(ch_node, hide)
+    
+    
+

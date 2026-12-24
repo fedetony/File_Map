@@ -377,8 +377,8 @@ class BrowseFileActionProvider(TreeActionProvider):
                                                   selected=selected,
                                                   count=count)                    
                 elif node.i_am == "file" and self.mode == "files":
-                    # select/deselect only visible nodes
-                    if node.hidden == False:
+                    # select/deselect only visible nodes/ not filtered
+                    if node.hidden == False and not node.filtered:
                         tree_manager.set_selected(node,selected)                       
                 elif node.i_am == "file" and self.mode == "dirs":
                     node.hidden = self.hide_files
@@ -479,7 +479,9 @@ class RepDupActionProvider(SearchFileActionProvider):
             return
         if node.hidden:
             return
-
+        if node.filtered:
+            return
+        
         group = node.parent
 
         if group.i_am != "md5":
