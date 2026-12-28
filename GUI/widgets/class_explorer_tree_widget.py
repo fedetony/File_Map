@@ -9,21 +9,28 @@ from PyQt6.QtWidgets import (
     QMenu,
     QListWidget,
 )
-from PyQt6.QtCore import QSortFilterProxyModel, QModelIndex
+from PyQt6.QtCore import (QSortFilterProxyModel, 
+                          QModelIndex, 
+                          QEvent ,
+                          QSize)
 from PyQt6.QtWidgets import (QAbstractItemView, 
+                             QListWidgetItem,
                              QHeaderView , 
                              QSizePolicy)
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from models.class_explorer_config import ExplorerConfig
-from models.class_enums_definitions import (SelectionByTypeMode, SelectionMode, 
-                                            CheckBoxMode, VisibilityMode)
+from models.class_enums_definitions import (SelectionByTypeMode, 
+                                            SelectionMode, 
+                                            CheckBoxMode, 
+                                            VisibilityMode)
 from models.class_explorer_tree_model import ExplorerTreeModel, TreeNode, TreeColumn
 from models.class_action_provider import DefaultFileActionProvider
+from models.class_style_provider import DefaultFileOptionStyle
 from models.class_provider_engine import DefaultProviderEngine
 from models.class_lazy_loader import LazyLoaderProvider
 from PyQt6.QtGui import QShortcut, QKeySequence
-from widgets.class_optionpopup_widget import OptionPopup
+from widgets.class_optionpopup_widget import OptionPopup, OptionDelegate
 from widgets.class_export_widget import ExportWidget
 
 from controllers.class_tree_node_manager import (TreeManager)
@@ -53,11 +60,15 @@ class ExplorerTreeWidget(QWidget):
         self.provider = config.provider or DefaultProviderEngine()
         self.action_provider = config.action_provider
         self.filter_provider = config.filter_provider
+        self.optionspopup_provider = config.optionspopup_provider or DefaultFileOptionStyle()
         self._current_nodes = []
         self.user_typing=False
         self.expanding_many = False
         self.hide_files_state = False
         self.hide_filtered_state = False
+        self.current_matches = []
+        self.current_completion = ""
+        self._tab_pressed = False
         self._build_manager()
         self._build_model()
         self._build_ui()
@@ -104,6 +115,7 @@ class ExplorerTreeWidget(QWidget):
         if self.config.show_path_edit:
             self.path_edit = QLineEdit()
             self.main_layout.addWidget(self.path_edit)
+            self.path_edit.installEventFilter(self)
         else:
             self.path_edit = None
 
@@ -195,17 +207,27 @@ class ExplorerTreeWidget(QWidget):
 
         self.option_popup = OptionPopup(self)
         self.option_popup.setSpacing(0)
+
         self.option_popup.setStyleSheet("""
             QListWidget {
                 padding: 0px;
                 margin: 0px;
             }
             QListWidget::item {
-                padding: 1px;
+                padding: 2px 4px;
+                min-height: 20px;
             }
         """)
+
+        self.option_popup.setIconSize(QSize(16, 16))
         self.option_popup.hide()
 
+        self.option_delegate = OptionDelegate(
+            self.optionspopup_provider,
+            self.option_popup
+        )
+
+        self.option_popup.setItemDelegate(self.option_delegate)
         # -------------------------------------------------
         # Export widget
         # -------------------------------------------------
@@ -238,11 +260,13 @@ class ExplorerTreeWidget(QWidget):
         self.tree.collapsed.connect(self._on_tree_collapsed)
 
         if (self.path_edit and self.provider):
-            self.path_edit.textChanged.connect(self._path_changed)
-            self.path_edit.textEdited.connect(self._update_tv_from_path)
+            # self.path_edit.textChanged.connect(self._path_changed)
+            # self.path_edit.textEdited.connect(self._update_tv_from_path)
+            self.path_edit.textEdited.connect(self._path_changed)
+
             self.option_popup.itemClicked.connect(self._option_selected)
             self.option_popup.optionSelected.connect(self._option_text_selected)
-
+            
         if self.action_provider:
             self.action_provider.set_parent_widget(self)
             self.tree.customContextMenuRequested.connect(self._show_context_menu)
@@ -278,15 +302,53 @@ class ExplorerTreeWidget(QWidget):
         else:
             self.model.trigger_filtering(index)
     
-    def _path_changed(self, txt):
-        if hasattr(self.provider,"get_possible_path_list"):   
-            opts = (self.provider.get_possible_path_list(txt))
-            self.show_options(opts) # opts[:10])
-        if hasattr(self.provider,"get_label_text"):
-            label_fcn= getattr(self.provider,"get_label_text","") 
-            label_txt = label_fcn()
+    def _update_current_matches(self):
+        if hasattr(self.provider, "get_possible_path_list"):
+            text=self.path_edit.text()
+            self.current_matches = self.provider.get_possible_path_list(text)
+        else:
+            self.current_matches = []
+    
+    def _path_changed(self, text):
+
+        if not self.provider:
+            return
+
+        if not text:
+            self.current_matches = []
+            self.option_popup.hide()
+            return
+
+        if hasattr(self.provider, "get_possible_path_list"):
+            self.current_matches = self.provider.get_possible_path_list(text)
+        else:
+            self.current_matches = []
+
+        if hasattr(self.provider, "get_autocomplete_data"):
+            completed, options, matches = self.provider.get_autocomplete_data(text)
+
+            if len(matches) > 1:
+                initials = self.provider.get_initial_letters(options)
+                tooltip = (
+                    f"[{len(matches)} options starting with {initials}]"
+                )
+
+                self.path_edit.setToolTip(tooltip)
+            else:
+                self.path_edit.setToolTip("")
+        # Update tree preview (only if path has a valid location)
+        if self.current_matches:
+            self._update_tv_from_path(text)
+
+        # Suggestions are available, but popup stays hidden
+        self.option_popup.hide()
+
+        if hasattr(self.provider, "get_label_text"):
+            label_txt = self.provider.get_label_text()
+
             if self.text_label and label_txt:
                 self.text_label.setText(label_txt)
+
 
     # --------------------------------------------------
     # Access helpers
@@ -448,9 +510,10 @@ class ExplorerTreeWidget(QWidget):
     
     def _update_text_edit_from_tv(self):
         node=self.current_node()
-        path=self.t_m.get_full_path(node,sep=os.sep)
+        path=self.provider.get_full_path_of_node(node)
         if self.path_edit:
             self.path_edit.blockSignals(True)
+            self.clear_path_options()
             self.path_edit.setText(path)
             self.path_edit.blockSignals(False)
 
@@ -573,11 +636,70 @@ class ExplorerTreeWidget(QWidget):
     # --------------------------------------------------
     # Autocomplete
     # --------------------------------------------------
+    def clear_path_options(self):
+        self.current_matches = []
+        self.option_popup.clear()
+        self.option_popup.hide()
+
+    def show_current_options(self):
+
+        if not self.current_matches:
+            self.option_popup.hide()
+            return
+
+        # options = [
+        #     self.provider.get_option_display_text(path)
+        #     for path in self.current_matches
+        # ]
+        options=self.provider.get_options_list(self.path_edit.text())
+        self.show_options(options)
+
+    def on_path_text_changed(self, text):
+
+        if not self.provider:
+            return
+
+        if not text:
+            self.option_popup.hide()
+            return
+
+        completed, options, matches = (
+            self.provider.get_autocomplete_data(text)
+        )
+
+        self.current_matches = matches
+        self.current_completion = completed
+
+        # Show suggestions
+        self.show_options(options)
+
+    def complete_path_from_popup(self):
+        text = self.path_edit.text()
+        if not self.current_matches:
+            return
+        completed, options, matches = (
+            self.provider.get_autocomplete_data(text)
+        )
+        if len(matches) == 1:
+            new_text = completed
+        else:
+            new_text = completed
+        self.path_edit.setText(new_text)
+        # Recalculate suggestions for the newly completed text
+        completed, options, matches = (
+            self.provider.get_autocomplete_data(new_text)
+        )
+
+        self.current_matches = matches
+        self.current_completion = completed
+
+        self.show_options(options)
+
     def autocomplete(self):
         if not self.provider or not self.path_edit:
             return
-        txt = self.path_edit.text()
-        txt = self.provider.autocomplete_path(txt)
+        old_txt = self.path_edit.text()
+        txt = self.provider.autocomplete_path(old_txt)
         self.path_edit.setText(txt)
     
     def _update_tv_from_path(self, text):
@@ -592,10 +714,12 @@ class ExplorerTreeWidget(QWidget):
             return
         #self.lazyLoading.emit(True)
         try:
-            print("Parts, mount, path nm", parts, mount, path_nm)
+            #print("Parts, mount, path nm", parts, mount, path_nm)
             current = self.t_m.root
             for child in current.children:
                 nname = self.provider.normalize_path(child.name)
+                if not isinstance(nname,str) or not isinstance(mount,str):
+                    continue
                 if nname == mount or nname.lower() == mount.lower():
                     current = child
                     break
@@ -656,20 +780,38 @@ class ExplorerTreeWidget(QWidget):
         if not self.path_edit:
             return
         self.option_popup.clear()
-        self.option_popup.addItems(options)
-        if len(options) == 0:
+        if not options:
             self.option_popup.hide()
             return
-        # place below path edit
-        pos = self.path_edit.geometry()
+
+        current_path = self.path_edit.text()
+        for option in options:
+            path = self.provider.get_option_path(current_path, option)
+            item = QListWidgetItem(option)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            self.optionspopup_provider.add_icon_to_item(
+                item, option, path
+            )
+            self.option_popup.addItem(item)
+
+        # Get global position below the input
+        pos = self.path_edit.mapToGlobal(
+            self.path_edit.rect().bottomLeft()
+        )
+
+        # Calculate popup dimensions
+        rows = min(len(options), 8)
+        row_height = self.option_popup.sizeHintForRow(0)
+        width = self.path_edit.width()
+        height = rows * row_height + 4
+
         self.option_popup.setGeometry(
             pos.x(),
-            pos.bottom() + 2,
-            pos.width(),
-            min(200, 22 * len(options) + 4)
+            pos.y() + 2,
+            width,
+            height
         )
-        rows = min(len(options), 8)
-        self.option_popup.setFixedHeight(rows * self.option_popup.sizeHintForRow(0) + 4)
+
         self.option_popup.setCurrentRow(0)
         self.option_popup.show()
         self.option_popup.raise_()
@@ -677,24 +819,99 @@ class ExplorerTreeWidget(QWidget):
     def _option_text_selected(self, txt):
         if not self.path_edit:
             return
-        self.path_edit.setText(txt)
         self.option_popup.hide()
-        self.path_edit.setFocus()
-    
-    def keyPressEvent(self, event):
-        if (self.path_edit
-            and self.path_edit.hasFocus()
-            and self.option_popup.isVisible()
-        ):
+        current = self.path_edit.text()
+        path = self.provider.get_option_path(current, txt)
 
-            if event.key() == Qt.Key.Key_Down:
-                self.option_popup.setFocus()
-                self.option_popup.setCurrentRow(0)
+
+        # path = self.provider.normalize_selected_option(path)
+        if self.provider.should_append_separator(path):
+            path = self.provider.append_path_separator(path)
+        self.clear_path_options()
+
+        self.path_edit.setText(path)
+        self.path_edit.setFocus()
+        self.path_edit.setCursorPosition(len(path))
+
+        self._path_changed(path)
+    
+    def eventFilter(self, obj, event):
+        if obj == self.path_edit and event.type() == QEvent.Type.KeyPress:
+            key = event.key()
+
+            # TAB: autocomplete
+            if key == Qt.Key.Key_Tab:
+
+                if self._tab_pressed:
+                    # Second TAB: show suggestions
+                    self._update_current_matches()
+                    self.show_current_options()
+                    self._tab_pressed = False
+
+                else:
+                    # First TAB: autocomplete
+                    self._tab_pressed = True
+                    self.autocomplete()
 
                 event.accept()
-                return
+                return True
 
-        super().keyPressEvent(event)
+            # Any other key resets the TAB sequence
+            self._tab_pressed = False
+
+            # ENTER: show choices if multiple matches exist
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                if self.option_popup.isVisible():
+                    return False
+
+                if len(self.current_matches) > 1:
+                    self.show_current_options()
+                    event.accept()
+                    return True
+
+                # Otherwise, navigate to the entered path
+                self._update_tv_from_path(self.path_edit.text())
+
+                event.accept()
+                return True
+
+            # DOWN: open suggestion list
+            if key == Qt.Key.Key_Down:
+                self._update_current_matches()
+                if self.current_matches:
+                    self.show_current_options()
+                    self.option_popup.setFocus()
+                    self.option_popup.setCurrentRow(0)
+
+                event.accept()
+                return True
+
+            # ESC: close popup
+            if key == Qt.Key.Key_Escape:
+
+                self.option_popup.hide()
+                self.path_edit.setFocus()
+                self.path_edit.setCursorPosition(len(self.path_edit.text()))
+
+                event.accept()
+                return True
+
+        return super().eventFilter(obj, event)
+
+    # def keyPressEvent(self, event):
+    #     if (self.path_edit
+    #         and self.path_edit.hasFocus()
+    #         and self.option_popup.isVisible()
+    #     ):
+
+    #         if event.key() == Qt.Key.Key_Down:
+    #             self.option_popup.setFocus()
+    #             self.option_popup.setCurrentRow(0)
+
+    #             event.accept()
+    #             return
+
+    #     super().keyPressEvent(event)
 
     def columnCount(self, parent=QModelIndex()):
         return 1 + len(self.config.extra_columns)

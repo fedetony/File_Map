@@ -212,32 +212,39 @@ class FileManipulate:
             return [merged_dict]   
         return []
 
-    def split_filepath_and_mountpoint(self,path):
-        """Separates the mountpoint from the path. Works only if device is mounted.
-
-        Args:
-            path (str): path to be separated
+    def split_filepath_and_mountpoint(self, path):
+        """
+        Separates the mountpoint/device from the remaining path.
 
         Returns:
-            list(str): list of paths. [mount,path]
+            list: [mountpoint_or_device, path_without_mountpoint]
+
+        If no match is found:
+            ['', original_path]
         """
-        dev_mount=self.get_mounted_disks()
-        dm_path_list=['',path]
-        for dm in dev_mount:
-            dmstr=str(dm[0])
-            if dm[0] in path: 
-                dm_path_list=path.split(dm[0])
-                dm_path_list[0]=dm[0]
-            elif dmstr.upper() in path: 
-                dm_path_list=path.split(dmstr.upper())
-                dm_path_list[0]=dmstr.upper()
-            elif dmstr.lower() in path: 
-                dm_path_list=path.split(dmstr.lower())
-                dm_path_list[0]=dmstr.lower()
-            elif dm[1] in path and dm[0]!=dm[1]:
-                dm_path_list=path.split(dm[1])
-                dm_path_list[0]=dm[1]
-        return dm_path_list    
+        path = os.path.normpath(path)
+        dev_mount = self.get_mounted_disks()
+        matches = []
+        for device, mountpoint in dev_mount:
+            device = str(device)
+            mountpoint = str(mountpoint)
+            candidates = [
+                device,
+                device.upper(),
+                device.lower(),
+                mountpoint
+            ]
+            for candidate in set(candidates):
+                if not candidate:
+                    continue
+                if path == candidate or path.startswith(candidate.rstrip("/") + "/"):
+                    matches.append(candidate)
+        if not matches:
+            return ['', path]
+        # Prefer the longest matching path
+        mount = max(matches, key=len)
+        remaining_path = path[len(mount):]
+        return [mount, remaining_path]
     
     def copy_file(self,file_path, new_file_path):
         """copy a file using shutil.copy2 to preserve metadata

@@ -15,7 +15,9 @@ from widgets.class_explorer_tree_widget import *
 from widgets.search_query_widget import *
 from widgets.ask_new_name_dialog import NewMapDialog
 
-from models.class_provider_engine import DefaultProviderEngine, FM
+from models.class_provider_engine import (DefaultProviderEngine, 
+                                          FM, 
+                                          DBProviderEngine)
 from models.class_action_provider import *
 
 from models.class_style_provider import *
@@ -180,7 +182,8 @@ class BrowseDialogSetter:
         lazy_class.set_filtered(lazy_defaults.get("filtered",[]))
 
         config.lazy_loader = lazy_class
-        config.provider = DefaultProviderEngine() # functions for behavior
+        config.provider = DBProviderEngine() # functions for behavior
+        config.optionspopup_provider = DBFileOptionStyle()
         config.action_provider = BrowseFileActionProvider() # menu, shortcuts, global shortcuts
         styles_dict=self.styles_dict
         if not isinstance(styles_dict,dict):
@@ -215,7 +218,8 @@ class BrowseDialog(QtWidgets.QDialog):
         self.modding_info = modding_info
         self.mode = self.modding_info.get("mode")
         self.worker_manager = worker_manager
-        self.explorer_config = explorer_config        
+        self.explorer_config = explorer_config      
+        
         self.icons=Icons()
         self.text_renderer = TextRenderer()
     
@@ -329,6 +333,15 @@ class BrowseDialog(QtWidgets.QDialog):
         self.br_tree.filtersApplied.connect(self.filters_applied)
         # Exporter widget
         self._set_export_default_configuration()
+        # DBproviderEngine
+        if isinstance(self.explorer_config.provider,DBProviderEngine): 
+            self.explorer_config.provider.set_tree_manager(self.br_tree.t_m)
+            self.explorer_config.provider.set_loading_callback(self.br_tree.expand_node)  
+        if isinstance(self.explorer_config.optionspopup_provider,DBFileOptionStyle):
+            self.explorer_config.optionspopup_provider.set_get_path_to_iam_callback(
+                self._get_node_i_am_from_path
+            )    
+
 
         self.properties_tree = QtWidgets.QTreeWidget()
         self.properties_tree.setHeaderLabels(
@@ -430,6 +443,21 @@ class BrowseDialog(QtWidgets.QDialog):
         self.properties_tree.setAlternatingRowColors(True)
 
         self.close_button.clicked.connect(self.reject)
+
+    def _get_node_i_am_from_path(self,path:str):
+        #self.explorer_config.provider.get_possible_path_list
+        e_c_p=self.explorer_config.provider
+        if hasattr(e_c_p,"_get_path_in_tree_format"):
+            node_list=self.br_tree.t_m.get_nodes_by_attribute("path",path)
+            if not node_list:
+                new_path,fn=e_c_p._get_path_in_tree_format(path)
+                node_list=self.br_tree.t_m.get_nodes_by_attribute("path",new_path)
+        else:
+            node_list=self.br_tree.t_m.get_nodes_by_attribute("path",path)
+        for node in node_list:
+            if e_c_p.get_full_path_of_node(node) == path:
+                return node.i_am
+        return None
 
     def log_callback(self,*args):
         self.log_print(*args, logger=log, level="info", sep=" ", end="")

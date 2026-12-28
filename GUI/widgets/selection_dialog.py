@@ -129,6 +129,7 @@ class SelectionDialogSetter:
         lazy_class.set_hidden(lazy_defaults.get("hidden",[]))
         lazy_class.set_blank(lazy_defaults.get("blank",[]))
         lazy_class.set_locked(lazy_defaults.get("locked",[]))
+        lazy_class.set_filtered(lazy_defaults.get("filtered",[]))
 
         config.lazy_loader = lazy_class
         config.provider = DefaultProviderEngine() # functions for behavior
@@ -217,6 +218,7 @@ class SelectionDialogSetter:
         lazy_class.set_hidden(lazy_defaults.get("hidden",[]))
         lazy_class.set_blank(lazy_defaults.get("blank",[]))
         lazy_class.set_locked(lazy_defaults.get("locked",[]))
+        lazy_class.set_filtered(lazy_defaults.get("filtered",[]))
 
         config.lazy_loader = lazy_class
         config.provider = DefaultProviderEngine() # functions for behavior
@@ -1341,6 +1343,9 @@ class SelectionDialog(QtWidgets.QDialog):
     def _on_target_changed(self,targets:list[MapTargetItem]):
         print(targets)
 
+    # -----------------------------------------------------
+    # Filters
+    # -----------------------------------------------------
     def apply_filters(self):
         if self.fexp_widget.filter_widget:
             self.fexp_widget.filter_widget.external_toggle_apply_filters()

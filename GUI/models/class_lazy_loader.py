@@ -652,7 +652,12 @@ class ActiveFELazyLoader(LazyLoaderProvider):
                 child.selected = False
 
             child.level=len(bl)
-            child.loaded=False
+            if child.i_am == "file":
+                child.loaded=True
+            elif child.i_am == "dir":
+                child.loaded=False
+            
+            child.i_exist=os.path.exists(child.path)
             # add child node
             node.add_child(child)
         
@@ -660,11 +665,11 @@ class ActiveFELazyLoader(LazyLoaderProvider):
         node.selectable = self._node_selectable(node)
         # mark loaded
         node.loaded = True
+        node.i_exist=os.path.exists(node.path)
         
         node.num_files=count_files
         node.num_dirs=count_dirs
         node.quantity=count_files+count_dirs
-
         self.notify_node_loaded(node)
     
     def _normalize_itempath(self,path):
@@ -687,6 +692,8 @@ class ActiveFELazyLoader(LazyLoaderProvider):
     def _load_entries(self,node:TreeNode):
         try:
             bl=node.get_bloodline()
+            if node.loaded:
+                self.notify_node_already_loaded(node)
             if not node.path:
                 path = os.path.join(*[n.name for n in bl[1:]])
                 if os.path.exists(path):
@@ -706,7 +713,12 @@ class ActiveFELazyLoader(LazyLoaderProvider):
                         break 
                 node.serial = serial
             return entries, bl
-        except Exception:
+        except Exception as eee:
+            node.loaded=True
+            node.itempath=f"Error:{eee}"
+            node.name=f"{node.path} Error:{eee}"
+            node.locked=True
+            self.locked.append(node.id)
             pass
         return None, None
 

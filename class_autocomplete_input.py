@@ -164,37 +164,88 @@ class AutocompletePathFile:
             tuple(str,list): Repeated text in string start.
                     List with non repeated end of strings
         """
-        fill_add = ""
-        ini_str = ""
-        comp_list = a_string_list.copy()
-        all_same = True
-        if isinstance(comp_list, list) and len(comp_list) > 0:
-            if len(comp_list[0]) > 0:
-                ini_str = comp_list[0][0]
+        if not a_string_list:
+            return "", []
 
-        while all_same and ini_str != "":
-            new_comp = []
-            for ccc in comp_list:
-                if len(ccc) > 0:
-                    if ccc[0] == ini_str:
-                        new_comp.append(ccc[1:])
-                    else:
-                        all_same = False
-                        break
-                else:
-                    break
-            if all_same:
-                fill_add = fill_add + ini_str
-                if isinstance(new_comp, list) and len(new_comp) > 0:
-                    if len(new_comp[0]) > 0:
-                        ini_str = new_comp[0][0]
-                    else:
-                        break
-                    comp_list = new_comp.copy()
-                else:
-                    break
-            # print(f"options: {comp_list}")
+        fill_add = os.path.commonprefix(a_string_list)
+
+        comp_list = [
+            item[len(fill_add):]
+            for item in a_string_list
+        ]
+
         return fill_add, comp_list
+        # fill_add = ""
+        # ini_str = ""
+        # comp_list = a_string_list.copy()
+        # all_same = True
+        # if isinstance(comp_list, list) and len(comp_list) > 0:
+        #     if len(comp_list[0]) > 0:
+        #         ini_str = comp_list[0][0]
+
+        # while all_same and ini_str != "":
+        #     new_comp = []
+        #     for ccc in comp_list:
+        #         if len(ccc) > 0:
+        #             if ccc[0] == ini_str:
+        #                 new_comp.append(ccc[1:])
+        #             else:
+        #                 all_same = False
+        #                 break
+        #         else:
+        #             break
+        #     if all_same:
+        #         fill_add = fill_add + ini_str
+        #         if isinstance(new_comp, list) and len(new_comp) > 0:
+        #             if len(new_comp[0]) > 0:
+        #                 ini_str = new_comp[0][0]
+        #             else:
+        #                 break
+        #             comp_list = new_comp.copy()
+        #         else:
+        #             break
+        #     # print(f"options: {comp_list}")
+        # return fill_add, comp_list
+    
+    def get_autocomplete_data(self, a_path_file):
+        """
+        Returns autocomplete information without modifying the input.
+
+        Returns:
+            tuple:
+                completed_path: common-prefix completion
+                options: remaining suggestions
+                matches: complete matching paths
+        """
+
+        list_auto = self._get_possible_path_list(a_path_file)
+
+        if not list_auto:
+            return a_path_file, [], []
+
+        # One match: complete everything
+        if len(list_auto) == 1:
+
+            end_path = list_auto[0]
+
+            if not self.absolute_path:
+                if os.path.exists(os.path.join(self.base_path, end_path)):
+                    end_path = os.path.join(self.base_path, end_path)
+
+            if os.path.exists(end_path):
+                end_path = f_m.fix_path_separators(end_path)
+
+            return end_path, [], list_auto
+
+        # Multiple matches: calculate common prefix
+        fill_add, remaining = self.get_commontxt_optionlist(list_auto)
+
+        if len(fill_add) < len(a_path_file):
+            completed_path = a_path_file
+        else:
+            completed_path = fill_add
+
+        return completed_path, remaining, list_auto
 
     @staticmethod
     def _get_name_limit_count(comp_list, ini_l, limit_count):
@@ -227,7 +278,8 @@ class AutocompletePathFile:
         while True:
             fill_add2, _ = self.get_commontxt_optionlist(list_auto)
             for path in list_auto:
-                comp_list.append(path.replace(fill_add2, ""))
+                if path.startswith(fill_add2):
+                    comp_list.append(path[len(fill_add2):])
             fill_add, comp_list = self.get_commontxt_optionlist(comp_list)
             # print(a_path_file,'-->>',fill_add,"=?????=",fill_add2)
             if fill_add == "":
@@ -321,7 +373,7 @@ class AutocompletePathFile:
             return end_path
         return a_path_file
 
-    def autocomplete_from_list(self,a_txt:str,selection_list:list)->str:
+    def autocomplete_from_list(self,a_txt:str,selection_list:list,separator=" ")->str:
         """Autocompletes the text. If only one possibility, will autocomplete. If many possibilities, will set
         the options text.
 
@@ -332,7 +384,7 @@ class AutocompletePathFile:
             str: autocompleted path
         """
         list_auto=[]
-        words = a_txt.split(" ")
+        words = a_txt.split(separator)
         last_word =''
         if len(words)>0:
             last_word = words[-1]

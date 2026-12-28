@@ -3,7 +3,9 @@ from enum import Enum, auto
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QIcon
 from controllers.class_tree_node_manager import TreeNode
+from functional.class_icons import Icons
 from class_file_manipulate import FileManipulate
+import os
 FM=FileManipulate()
 
 TEXT_ICONS = {
@@ -102,6 +104,31 @@ class NodeVisualState(Enum):
     EXIST = auto()
     FILTERED = auto()
 
+class OptionStyle:
+    """Base styling for popup options."""
+
+    def text(self, option: str, path: str):
+        return option
+
+    def tooltip(self, option: str, path: str):
+        return None
+
+    def foreground(self, option: str, path: str):
+        return None
+
+    def background(self, option: str, path: str):
+        return None
+
+    def font(self, option: str, path: str):
+        return None
+
+    def icon(self, option: str, path: str):
+        return None
+
+    def add_icon_to_item(self, item, option, path):
+        """Configure the item's icon."""
+        pass
+
 class TreeStyle:
     # Base to be overwritten
     def text(self, node:TreeNode):
@@ -170,6 +197,64 @@ class ExportTreeStyle:
 #####################################
 # Default Styles
 #####################################
+class DefaultFileOptionStyle(OptionStyle):
+
+    def __init__(self):
+        self.icons = Icons()
+
+    def icon(self, option: str, path: str):
+        if os.path.isdir(path):
+            return self.icons.icon("folder solid", "#f5c211")
+
+        if os.path.isfile(path):
+            return self.icons.icon("document solid", "#f6f5f4")
+
+        return None
+    
+    def add_icon_to_item(self, item, option, path):
+        icon = self.icon(option,path)
+        if not icon:
+            return
+        try:
+            item.setIcon(icon)
+        except:
+            pass
+
+class DBFileOptionStyle(OptionStyle):
+
+    def __init__(self):
+        self.icons = Icons()
+
+    def set_get_path_to_iam_callback(self,callback):
+        self.path_iam=callback
+
+    def icon(self, option: str, path: str):
+        if not hasattr(self, "path_iam"):
+            return None
+        
+        if self.path_iam(path) == "dir":
+            return self.icons.icon("folder solid", "#f5c211")
+
+        if self.path_iam(path) == "file":
+            return self.icons.icon("document solid", "#f6f5f4")
+        
+        if self.path_iam(path) == "database":
+            return self.icons.icon("circle stack", "#3584e4")
+        
+        if self.path_iam(path) == "map":
+            return self.icons.icon("map", "#26a269")
+
+        return None
+    
+    def add_icon_to_item(self, item, option, path):
+        icon = self.icon(option,path)
+        if not icon:
+            return
+        try:
+            item.setIcon(icon)
+        except:
+            pass
+
 class DefaultExportStyle(ExportTreeStyle):
     def text(self, node: TreeNode) -> str:
         txt=""
