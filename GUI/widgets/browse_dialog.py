@@ -19,6 +19,7 @@ from models.class_provider_engine import (DefaultProviderEngine,
                                           FM, 
                                           DBProviderEngine)
 from models.class_action_provider import *
+from models.class_filter_provider import *
 
 from models.class_style_provider import *
 from models.class_lazy_loader import *
@@ -341,7 +342,8 @@ class BrowseDialog(QtWidgets.QDialog):
             self.explorer_config.optionspopup_provider.set_get_path_to_iam_callback(
                 self._get_node_i_am_from_path
             )    
-
+        if isinstance(self.explorer_config.filter_provider,DefaultFilterProvider):
+            self.explorer_config.filter_provider.set_filemap(self.fmap)
 
         self.properties_tree = QtWidgets.QTreeWidget()
         self.properties_tree.setHeaderLabels(

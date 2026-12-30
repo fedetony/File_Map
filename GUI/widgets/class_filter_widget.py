@@ -423,6 +423,18 @@ class TreeFilterWidget(QtWidgets.QWidget):
             )
 
         return self.filter_helper.get_predicate(filter_data)
+    
+    def _create_subtree_predicate(self, filter_data):
+
+        if self.filter_helper is None:
+            raise RuntimeError(
+                "TreeFilterHelper is required to create predicates."
+            )
+
+        return self.filter_helper.get_subtree_predicate(filter_data)
+    
+    def set_database_fields(self,database_fields:list[str]):
+        self.filter_helper.set_database_fields(database_fields)
 
     # ----------------------------------------------------
     # Replace expression filter ID
@@ -504,6 +516,10 @@ class TreeFilterWidget(QtWidgets.QWidget):
         try:
             # Assign runtime predicate.
             filter_data.predicate = self._create_predicate(
+                filter_data
+            )
+            # Assign runtime subtree predicate.
+            filter_data.subtree_predicate = self._create_subtree_predicate(
                 filter_data
             )
 
@@ -795,7 +811,8 @@ class TreeFilterWidget(QtWidgets.QWidget):
                 raise ValueError("Missing filter definitions.")
 
             self.filters.load_dict(filters_data,
-                predicate_factory=self._create_predicate)
+                predicate_factory=self._create_predicate,
+                subtree_predicate_factory=self._create_subtree_predicate)
 
             # ------------------------------------
             # Restore history

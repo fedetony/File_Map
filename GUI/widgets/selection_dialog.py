@@ -18,6 +18,7 @@ from models.class_provider_engine import DefaultProviderEngine, FM
 from models.class_action_provider import DefaultFileActionProvider
 from models.class_style_provider import *
 from models.class_lazy_loader import *
+from models.class_filter_provider import *
 from functional.class_text_exporter import TableTextExporter
 from widgets.class_file_dialogs import MsgBoxHelper, QMessageBox
 from class_file_mapper import MapType
@@ -358,6 +359,8 @@ class SelectionDialog(QtWidgets.QDialog):
         self.fexp_widget.actionEvaluated.connect(self.on_action_evaluated)
         self.fexp_widget.lazyLoading.connect(self.on_lazy_loading)
         self.fexp_widget.filtersApplied.connect(self.filters_applied)
+        if isinstance(self.explorer_config.filter_provider,DefaultFilterProvider):
+            self.explorer_config.filter_provider.set_filemap(self.fmap)
         ##################################
         # Selected Treeview widget
         ##################################

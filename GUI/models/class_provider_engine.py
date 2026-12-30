@@ -112,6 +112,8 @@ class ProviderEngine:
         return path
     
     def get_full_path_of_node(self,node:TreeNode) -> str:
+        if not isinstance(node,TreeNode):
+            return ""
         if node.i_am == "file":
             return os.path.join(node.path, node.name)
         return node.path

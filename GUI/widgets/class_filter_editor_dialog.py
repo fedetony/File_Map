@@ -38,22 +38,6 @@ class ExpressionHistoryEntry:
 # # FILTER EDITOR DIALOG
 # # ============================================================
 
-from dataclasses import dataclass
-import re
-
-from PyQt6 import QtCore, QtWidgets
-
-
-@dataclass
-class FilterDefinition:
-    id: str
-    name: str
-    filter_type: str
-    value: object
-    enabled: bool = True
-    description: str = ""
-
-
 class FilterEditorDialog(QtWidgets.QDialog):
     """
     Generic TreeNode field filter editor.
@@ -502,344 +486,348 @@ class FilterEditorDialog(QtWidgets.QDialog):
             description=self.description_edit.text().strip(),
         )
 
-@dataclass
-class FilterDefinition:
-    """
-    Configuration returned by FilterEditorDialog.
-    """
+# class TreeNodePredicateEngine:
 
-    id: str
-    name: str
-    filter_type: str
-    value: Any
-    description: str = ""
-    enabled: bool = True
+#     def __init__(self):
+
+#         self.resolver = TreeNodeFieldResolver(
+#             field_provider=self._get_fields_on_db
+#         )
+
+#         self.operators = {
+#             "equals": operator.eq,
+#             "not_equals": operator.ne,
+#             "greater_than": operator.gt,
+#             "greater_equal": operator.ge,
+#             "less_than": operator.lt,
+#             "less_equal": operator.le,
+#             "contains": self._contains,
+#             "starts_with": self._starts_with,
+#             "ends_with": self._ends_with,
+#             "wildcard": self._wildcard,
+#             "regex": self._regex,
+#         }
+
+#     def _get_fields_on_db(self, node: TreeNode) -> list[str]:
+#         if not node or not hasattr(self,"fmap"):
+#             return []
+#         if node.db and node.map:
+#             fm = self.fmap.cma.get_file_map(node.db)
+#             if fm:
+#                 return fm.db.get_column_list_of_table(node.map)
+
+#         return []
     
-class TreeNodeFieldResolver:
+#     def set_fmap(self,fmap):
+#         self.fmap=fmap
 
-    def get_value(self, node, field):
+#     def _contains(self, actual, expected):
 
-        if node is None:
-            return None
+#         if actual is None:
+#             return False
 
-        parts = field.split(".")
+#         return str(expected).casefold() in str(
+#             actual
+#         ).casefold()
 
-        value = node
+#     def _starts_with(self, actual, expected):
 
-        for part in parts:
+#         return (
+#             actual is not None
+#             and str(actual).casefold().startswith(
+#                 str(expected).casefold()
+#             )
+#         )
 
-            if value is None:
-                return None
+#     def _ends_with(self, actual, expected):
 
-            if isinstance(value, dict):
+#         return (
+#             actual is not None
+#             and str(actual).casefold().endswith(
+#                 str(expected).casefold()
+#             )
+#         )
 
-                value = value.get(part)
+#     def _wildcard(self, actual, expected):
 
-            elif hasattr(value, part):
+#         if actual is None:
+#             return False
 
-                value = getattr(value, part)
+#         return fnmatch.fnmatchcase(
+#             str(actual).casefold(),
+#             str(expected).casefold()
+#         )
 
-            else:
-                return None
+#     def _regex(self, actual, expected):
 
-        return value
+#         if actual is None:
+#             return False
 
-    def has_field(self, node, field):
+#         return bool(
+#             re.search(
+#                 str(expected),
+#                 str(actual),
+#                 re.IGNORECASE
+#             )
+#         )
 
-        sentinel = object()
+#     def matches(self, node, field, op, expected):
 
-        return self._get_value(
-            node,
-            field,
-            sentinel
-        ) is not sentinel
+#         actual = self.resolver.get_value(
+#             node,
+#             field
+#         )
 
-    def _get_value(self, node, field, default):
+#         predicate = self.operators.get(op)
 
-        parts = field.split(".")
-        value = node
+#         if predicate is None:
+#             raise ValueError(
+#                 f"Unknown operator: {op}"
+#             )
 
-        for part in parts:
+#         try:
+#             return bool(predicate(actual, expected))
 
-            if isinstance(value, dict):
+#         except (TypeError, ValueError):
+#             return False
 
-                if part not in value:
-                    return default
 
-                value = value[part]
+# # class TreeNodeFieldResolver:
+# #     """
+# #     Resolves arbitrary fields from TreeNode objects.
 
-            elif hasattr(value, part):
+# #     Supports:
+# #         - Object attributes
+# #         - Dictionaries
+# #         - Nested dictionaries
+# #         - Lists and tuples
+# #         - Numeric list indices
+# #     """
 
-                value = getattr(value, part)
+# #     MISSING = object()
 
-            else:
-                return default
+# #     def get_value(self, node, field, default=None):
 
-        return value
+# #         value = self.resolve(node, field)
 
-class TreeNodePredicateEngine:
+# #         if value is self.MISSING:
+# #             return default
 
-    def __init__(self):
+# #         return value
 
-        self.resolver = TreeNodeFieldResolver()
+# #     def resolve(self, node, field):
 
-        self.operators = {
-            "equals": operator.eq,
-            "not_equals": operator.ne,
-            "greater_than": operator.gt,
-            "greater_equal": operator.ge,
-            "less_than": operator.lt,
-            "less_equal": operator.le,
-            "contains": self._contains,
-            "starts_with": self._starts_with,
-            "ends_with": self._ends_with,
-            "wildcard": self._wildcard,
-            "regex": self._regex,
-        }
+# #         if node is None:
+# #             return self.MISSING
 
-    def _contains(self, actual, expected):
+# #         if not isinstance(field, str) or not field:
+# #             return self.MISSING
 
-        if actual is None:
-            return False
+# #         parts = field.split(".")
 
-        return str(expected).casefold() in str(
-            actual
-        ).casefold()
+# #         value = node
 
-    def _starts_with(self, actual, expected):
+# #         for part in parts:
 
-        return (
-            actual is not None
-            and str(actual).casefold().startswith(
-                str(expected).casefold()
-            )
-        )
+# #             if value is None:
+# #                 return self.MISSING
 
-    def _ends_with(self, actual, expected):
+# #             if isinstance(value, dict):
 
-        return (
-            actual is not None
-            and str(actual).casefold().endswith(
-                str(expected).casefold()
-            )
-        )
+# #                 if part not in value:
+# #                     return self.MISSING
 
-    def _wildcard(self, actual, expected):
+# #                 value = value[part]
 
-        if actual is None:
-            return False
+# #             elif isinstance(value, (list, tuple)):
 
-        return fnmatch.fnmatchcase(
-            str(actual).casefold(),
-            str(expected).casefold()
-        )
+# #                 try:
+# #                     value = value[int(part)]
+# #                 except (ValueError, IndexError):
+# #                     return self.MISSING
 
-    def _regex(self, actual, expected):
+# #             else:
 
-        if actual is None:
-            return False
+# #                 try:
+# #                     value = getattr(value, part)
+# #                 except AttributeError:
+# #                     return self.MISSING
 
-        return bool(
-            re.search(
-                str(expected),
-                str(actual),
-                re.IGNORECASE
-            )
-        )
+# #         return value
 
-    def matches(self, node, field, op, expected):
+# #     def has_field(self, node, field):
 
-        actual = self.resolver.get_value(
-            node,
-            field
-        )
+# #         return (
+# #             self.resolve(node, field)
+# #             is not self.MISSING
+# #         )
 
-        predicate = self.operators.get(op)
+# #     def discover_fields(
+# #         self,
+# #         node,
+# #         prefix="",
+# #         max_depth=5,
+# #     ):
+# #         """
+# #         Discover fields recursively.
 
-        if predicate is None:
-            raise ValueError(
-                f"Unknown operator: {op}"
-            )
+# #         Does not load data or modify objects.
+# #         """
 
-        try:
-            return bool(predicate(actual, expected))
+# #         fields = set()
 
-        except (TypeError, ValueError):
-            return False
+# #         if node is None or max_depth < 0:
+# #             return fields
 
+# #         if isinstance(node, dict):
 
-class TreeNodeFieldResolver:
-    """
-    Resolves arbitrary fields from TreeNode objects.
+# #             for key, value in node.items():
 
-    Supports:
-        - Object attributes
-        - Dictionaries
-        - Nested dictionaries
-        - Lists and tuples
-        - Numeric list indices
-    """
+# #                 field = (
+# #                     f"{prefix}.{key}"
+# #                     if prefix
+# #                     else str(key)
+# #                 )
 
-    MISSING = object()
+# #                 fields.add(field)
 
-    def get_value(self, node, field, default=None):
+# #                 if isinstance(value, (dict, list, tuple)):
+# #                     fields.update(
+# #                         self.discover_fields(
+# #                             value,
+# #                             field,
+# #                             max_depth - 1,
+# #                         )
+# #                     )
 
-        value = self.resolve(node, field)
+# #         elif isinstance(node, (list, tuple)):
 
-        if value is self.MISSING:
-            return default
+# #             for index, value in enumerate(node):
 
-        return value
+# #                 field = f"{prefix}.{index}"
 
-    def resolve(self, node, field):
+# #                 fields.add(field)
 
-        if node is None:
-            return self.MISSING
+# #                 if isinstance(value, (dict, list, tuple)):
+# #                     fields.update(
+# #                         self.discover_fields(
+# #                             value,
+# #                             field,
+# #                             max_depth - 1,
+# #                         )
+# #                     )
 
-        if not isinstance(field, str) or not field:
-            return self.MISSING
+# #         elif hasattr(node, "__dict__"):
 
-        parts = field.split(".")
+# #             for key, value in vars(node).items():
 
-        value = node
+# #                 if key.startswith("_"):
+# #                     continue
 
-        for part in parts:
+# #                 field = (
+# #                     f"{prefix}.{key}"
+# #                     if prefix
+# #                     else key
+# #                 )
 
-            if value is None:
-                return self.MISSING
+# #                 fields.add(field)
 
-            if isinstance(value, dict):
+# #                 if isinstance(value, (dict, list, tuple)):
+# #                     fields.update(
+# #                         self.discover_fields(
+# #                             value,
+# #                             field,
+# #                             max_depth - 1,
+# #                         )
+# #                     )
 
-                if part not in value:
-                    return self.MISSING
-
-                value = value[part]
-
-            elif isinstance(value, (list, tuple)):
-
-                try:
-                    value = value[int(part)]
-                except (ValueError, IndexError):
-                    return self.MISSING
-
-            else:
-
-                try:
-                    value = getattr(value, part)
-                except AttributeError:
-                    return self.MISSING
-
-        return value
-
-    def has_field(self, node, field):
-
-        return (
-            self.resolve(node, field)
-            is not self.MISSING
-        )
-
-    def discover_fields(
-        self,
-        node,
-        prefix="",
-        max_depth=5,
-    ):
-        """
-        Discover fields recursively.
-
-        Does not load data or modify objects.
-        """
-
-        fields = set()
-
-        if node is None or max_depth < 0:
-            return fields
-
-        if isinstance(node, dict):
-
-            for key, value in node.items():
-
-                field = (
-                    f"{prefix}.{key}"
-                    if prefix
-                    else str(key)
-                )
-
-                fields.add(field)
-
-                if isinstance(value, (dict, list, tuple)):
-                    fields.update(
-                        self.discover_fields(
-                            value,
-                            field,
-                            max_depth - 1,
-                        )
-                    )
-
-        elif isinstance(node, (list, tuple)):
-
-            for index, value in enumerate(node):
-
-                field = f"{prefix}.{index}"
-
-                fields.add(field)
-
-                if isinstance(value, (dict, list, tuple)):
-                    fields.update(
-                        self.discover_fields(
-                            value,
-                            field,
-                            max_depth - 1,
-                        )
-                    )
-
-        elif hasattr(node, "__dict__"):
-
-            for key, value in vars(node).items():
-
-                if key.startswith("_"):
-                    continue
-
-                field = (
-                    f"{prefix}.{key}"
-                    if prefix
-                    else key
-                )
-
-                fields.add(field)
-
-                if isinstance(value, (dict, list, tuple)):
-                    fields.update(
-                        self.discover_fields(
-                            value,
-                            field,
-                            max_depth - 1,
-                        )
-                    )
-
-        return fields
+# #         return fields
     
-    def discover_tree_fields(
-        self,
-        root,
-        max_depth=5,
-    ):
+# #     def discover_tree_fields(
+# #         self,
+# #         root,
+# #         max_depth=5,
+# #     ):
 
-        fields = set()
+# #         fields = set()
 
-        visited = set()
-        def walk(node):
-            if node is None or id(node) in visited:
-                return
+# #         visited = set()
+# #         def walk(node):
+# #             if node is None or id(node) in visited:
+# #                 return
 
-            visited.add(id(node))
-            fields.update(
-                self.discover_fields(node)
-            )
+# #             visited.add(id(node))
+# #             fields.update(
+# #                 self.discover_fields(node)
+# #             )
 
-            for child in node.children:
-                walk(child)
+# #             for child in node.children:
+# #                 walk(child)
 
-        walk(root)
+# #         walk(root)
 
-        return sorted(fields)
+# #         return sorted(fields)
+
+
+# class TreeNodeFieldResolver:
+
+#     MISSING = object()
+
+#     def __init__(self, field_provider=None):
+#         self.field_provider = field_provider
+
+#     def get_value(self, node, field, default=None):
+#         value = self.resolve(node, field)
+#         if value is self.MISSING:
+#             return default
+#         return value
+
+#     def resolve(self, node, field):
+#         if node is None:
+#             return self.MISSING
+
+#         if not isinstance(field, str) or not field:
+#             return self.MISSING
+
+#         parts = field.split(".")
+#         # Database field resolution
+#         if parts[0] == "info" and len(parts) == 2:
+#             if node.i_am == "file" and node.db and node.map:
+#                 if self.field_provider is not None:
+#                     db_fields = self.field_provider(node)
+#                     try:
+#                         index = db_fields.index(parts[1])
+#                     except ValueError:
+#                         return self.MISSING
+
+#                     if (
+#                         isinstance(node.info, (tuple, list))
+#                         and index < len(node.info)
+#                     ):
+#                         return node.info[index]
+#                     return self.MISSING
+
+#         # Normal TreeNode resolution
+#         value = node
+#         for part in parts:
+#             if value is None:
+#                 return self.MISSING
+#             if isinstance(value, dict):
+#                 if part not in value:
+#                     return self.MISSING
+#                 value = value[part]
+
+#             elif isinstance(value, (list, tuple)):
+#                 try:
+#                     index = int(part)
+#                     if index < 0 or index >= len(value):
+#                         return self.MISSING
+#                     value = value[index]
+#                 except (ValueError, TypeError):
+#                     return self.MISSING
+#             else:
+#                 try:
+#                     value = getattr(value, part)
+#                 except AttributeError:
+#                     return self.MISSING
+#         return value

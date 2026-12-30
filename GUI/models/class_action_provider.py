@@ -142,12 +142,17 @@ class SearchFileActionProvider(TreeActionProvider):
             full_path = str(node.info)
         QtWidgets.QApplication.clipboard().setText(full_path)
     
+    def _start_expand_tree(self,node: TreeNode):
+        self._expand_many(True)
+        self._expand_tree(node, count = 0)
+        self._expand_many(False)
+
     def _expand_tree(self,node: TreeNode, count = 0 ):
         "Expand all nodes under the node"
         if count > self.max_depth_count:
             return count
         if self.parent_widget:
-            self._expand_many(True)
+            
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am in ("dir","md5"):
                     if not node.loaded:
@@ -155,23 +160,29 @@ class SearchFileActionProvider(TreeActionProvider):
                     self.parent_widget.expand_node(node)
                     for child in node.children:
                         count = self._expand_tree(child,count)
-            self._expand_many(False)
         return count
     
+    def _start_collapse_tree(self,node: TreeNode):
+        self._expand_many(True)
+        self._collapse_tree(node)
+        self._expand_many(False)
+
     def _collapse_tree(self,node: TreeNode):
-        "Expand all nodes under the node"
+        "Collapse all nodes under the node"
         if self.parent_widget:
-            self._expand_many(True)
             if hasattr(self.parent_widget,"collapse_node"):
                 self.parent_widget.collapse_node(node)
                 for child in node.children:
                     self._collapse_tree(child)
-            self._expand_many(False)
-    
+            
+    def _start_select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True):
+        self._expand_many(True)
+        self._select_tree(node, tree_manager, selected, count=0)
+        self._expand_many(False)
+
     def _select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True, count=0):
         "Expand all nodes under the node"
-        if self.parent_widget:
-            self._expand_many(True)
+        if self.parent_widget:            
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am in ("dir","md5"):
                     if count>self.max_depth_count:
@@ -187,7 +198,6 @@ class SearchFileActionProvider(TreeActionProvider):
                                                   count=count)
                 elif node.i_am == "file":
                     tree_manager.set_selected(node,selected)     
-            self._expand_many(False)
         return count       
 
     def get_actions(self, node: TreeNode, tree_manager: TreeManager) -> list[ExplorerAction]:
@@ -211,8 +221,8 @@ class SearchFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Expand all in {node.name}|first {self.max_depth_count}(⏳ may take time ⌛)",
-                callback = self._expand_tree,
-                args = (node,0),
+                callback = self._start_expand_tree,
+                args = (node,),
                 icon=self.icons.icon('expand'),
                 tip="⏳ Warning: This may take a long time depending on the number of items in the tree ⌛" ,
                 visible=lambda node:(node.i_am in ("dir","map","database","md5")),
@@ -221,7 +231,7 @@ class SearchFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Collapse all in {node.name}",
-                callback = self._collapse_tree,
+                callback = self._start_collapse_tree,
                 icon=self.icons.icon('collapse'),
                 visible=lambda node:(node.i_am in ("dir","map","database","md5")),
                 args = (node,),
@@ -229,8 +239,8 @@ class SearchFileActionProvider(TreeActionProvider):
             ),
             ExplorerAction(
                 text = f"Select all in {node.name}",
-                callback = self._select_tree,
-                args = (node, tree_manager, True, 0),
+                callback = self._start_select_tree,
+                args = (node, tree_manager, True),
                 icon=self.icons.icon('select'),
                 visible=lambda node:(node.i_am in ("dir","map","database","md5")),
                 separator_before=True,
@@ -238,9 +248,9 @@ class SearchFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Deselect all in {node.name}",
-                callback = self._select_tree,
+                callback = self._start_select_tree,
                 icon=self.icons.icon('unselect'),
-                args = (node, tree_manager, False, 0),
+                args = (node, tree_manager, False),
                 visible=lambda node:(node.i_am in ("dir","map","database","md5")),
             ),
 
@@ -311,16 +321,16 @@ class BrowseFileActionProvider(TreeActionProvider):
             full_path = str(node.info)
         QtWidgets.QApplication.clipboard().setText(full_path)
     
+    def _start_expand_tree(self,node: TreeNode):
+        self._expand_many(True)
+        self._expand_tree(node, count = 0)
+        self._expand_many(False)
+
     def _expand_tree(self,node: TreeNode, count = 0 ):
         "Expand all nodes under the node"
         if count > self.max_depth_count:
             return count
         if self.parent_widget:
-            # if hasattr(self.parent_widget,"load_node"):
-            #     if node.i_am == "dir":
-            #         # load node and its children
-            #         self.parent_widget.load_node(node, max_level=node.level+1)
-            self._expand_many(True)
             if hasattr(self.parent_widget,"expand_node"):
                 if node.i_am == "dir":
                     if not node.loaded:
@@ -330,8 +340,6 @@ class BrowseFileActionProvider(TreeActionProvider):
                         count = self._expand_tree(child,count)
                 elif node.i_am == "file" and self.mode =="dirs":
                     node.hidden = self.hide_files
-            self._expand_many(False)
-            
         return count
     
     def hide_all_files(self, tree_manager: TreeManager,hide_files:bool):
@@ -343,20 +351,27 @@ class BrowseFileActionProvider(TreeActionProvider):
             node.hidden = self.hide_files
         #self._expand_many(False)
     
+    def _start_collapse_tree(self,node: TreeNode):
+        self._expand_many(True)
+        self._collapse_tree(node)
+        self._expand_many(False)
+
     def _collapse_tree(self,node: TreeNode):
         "Expand all nodes under the node"
         if self.parent_widget:
-            self._expand_many(True)
             if hasattr(self.parent_widget,"collapse_node"):
                 self.parent_widget.collapse_node(node)
                 for child in node.children:
-                    self._collapse_tree(child)
-            self._expand_many(False)
+                    self._collapse_tree(child)            
     
+    def _start_select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True):
+        self._expand_many(True)
+        self._select_tree(node, tree_manager, selected, count=0)
+        self._expand_many(False)
+
     def _select_tree(self,node: TreeNode, tree_manager: TreeManager, selected=True, count=0):
         "Expand all nodes under the node"
         if self.parent_widget:
-            self._expand_many(True)
             # if hasattr(self.parent_widget,"load_node"):
             #     if node.i_am == "dir":
             #         # load node and its children
@@ -382,7 +397,6 @@ class BrowseFileActionProvider(TreeActionProvider):
                         tree_manager.set_selected(node,selected)                       
                 elif node.i_am == "file" and self.mode == "dirs":
                     node.hidden = self.hide_files
-            self._expand_many(False)
         return count       
 
     def get_actions(self, node: TreeNode, tree_manager: TreeManager) -> list[ExplorerAction]:
@@ -406,8 +420,8 @@ class BrowseFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Expand all in {node.name}|first {self.max_depth_count}(⏳ may take time ⌛)",
-                callback = self._expand_tree,
-                args = (node,0),
+                callback = self._start_expand_tree,
+                args = (node,),
                 icon=self.icons.icon('expand'),
                 tip="⏳ Warning: This may take a long time depending on the number of items in the tree ⌛" ,
                 visible=lambda node:(node.i_am in ("dir","map","database")),
@@ -416,16 +430,16 @@ class BrowseFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Collapse all in {node.name}",
-                callback = self._collapse_tree,
+                callback = self._start_collapse_tree,
                 icon=self.icons.icon('collapse'),
                 visible=lambda node:(node.i_am in ("dir","map","database")),
-                args = (node,),
-                
+                args = (node,),                
             ),
+
             ExplorerAction(
                 text = f"Select all in {node.name}",
-                callback = self._select_tree,
-                args = (node, tree_manager, True, 0),
+                callback = self._start_select_tree,
+                args = (node, tree_manager, True),
                 icon=self.icons.icon('select'),
                 visible=lambda node:(node.i_am in ("dir","map","database")),
                 separator_before=True,
@@ -433,9 +447,9 @@ class BrowseFileActionProvider(TreeActionProvider):
 
             ExplorerAction(
                 text = f"Deselect all in {node.name}",
-                callback = self._select_tree,
+                callback = self._start_select_tree,
                 icon=self.icons.icon('unselect'),
-                args = (node, tree_manager, False, 0),
+                args = (node, tree_manager, False),
                 visible=lambda node:(node.i_am in ("dir","map","database")),
             ),
 

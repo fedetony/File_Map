@@ -467,6 +467,50 @@ class FileManipulate:
                 print(f"Issue deleting item '{file_folder_list[iii]}': {eee}.")       
         return deleted_all 
 
+    @staticmethod
+    def valid_characters_in_path(path: str) -> bool:
+        """Check whether a path contains invalid filesystem characters."""
+
+        if not path:
+            return False
+
+        # Reject control characters and filesystem-invalid characters.
+        if re.search(r'[<>"|?*\x00-\x1f]', path):
+            return False
+
+        return True
+
+
+    @staticmethod
+    def valid_characters_in_filename(filename: str) -> bool:
+        """Check whether a filename contains invalid filesystem characters."""
+
+        if not filename:
+            return False
+
+        # Reject control characters and filesystem-invalid characters.
+        if re.search(r'[<>:"|?*\x00-\x1f]', filename):
+            return False
+
+        return True
+    
+    @staticmethod
+    def valid_filename(filename: str) -> str:
+        """
+        Remove characters that are invalid or problematic in filenames.
+
+        Preserves Unicode characters, dots, spaces, underscores and hyphens.
+        """
+        filename = os.path.basename(filename)
+
+        # Remove control characters and filesystem-invalid characters
+        filename = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', filename)
+
+        # Windows does not allow trailing spaces or dots
+        filename = filename.rstrip(' .')
+
+        return filename
+    
     def clean_filename(self, filename, allowed_chars=ALLOWED_CHARS):
         """Remove all undesired characters from a file name while preserving the file extension.
 
@@ -481,7 +525,7 @@ class FileManipulate:
         baseext=self.extract_filename(filename,True)
         extension = baseext.replace(base,'')
         base = base.strip("¿?")
-        cleaned_base = re.sub('[^' + allowed_chars + ']', '', base)
+        cleaned_base = re.sub(f'[^{re.escape(allowed_chars)}]', '', base)
         return cleaned_base + extension
     
     @staticmethod

@@ -5,10 +5,12 @@ import re
 
 from typing import Any
 
-from models.class_filter_data import FilterData
+from models.class_filter_data import FilterData, SubtreeResult
 from dataclasses import dataclass
 from typing import Callable, Any
-from datetime import datetime
+from datetime import datetime, date, time
+from class_sql_search_query import SQLSearchGenerator
+SQLG=SQLSearchGenerator()
 
 
 from controllers.class_tree_node_manager import TreeNode,TreeManager
@@ -615,7 +617,7 @@ class NodeFilterManager:
             ]
         }
 
-    def load_dict(self, data, predicate_factory=None):
+    def load_dict(self, data, predicate_factory=None, subtree_predicate_factory=None):
         """
         Restore filter definitions.
 
@@ -647,6 +649,8 @@ class NodeFilterManager:
             # Reconstruct runtime predicate
             if predicate_factory is not None:
                 item.predicate = predicate_factory(item)
+            if subtree_predicate_factory is not None:
+                item.subtree_predicate = subtree_predicate_factory(item)
 
             if item.predicate is None:
                 raise ValueError(
@@ -666,6 +670,63 @@ class NodeFilterManager:
             for item in self.filters.values()
             if item.filter_type
         })
+    
+    # --------------------------------------------------------
+    # SUBTREE EXPRESSION EVALUATION
+    # --------------------------------------------------------
+
+    def _evaluate_subtree_expression(self, node, expression):
+
+        if expression is None:
+            return SubtreeResult.COULD_MATCH_IN_SUBTREE
+
+        if isinstance(expression, FilterNode):
+            node_filter = self.get_filter(
+                expression.filter_id
+            )
+
+            if node_filter is None:
+                return SubtreeResult.UNKNOWN
+
+            return node_filter.evaluate_subtree(node)
+
+        if isinstance(expression, AndNode):
+            results = [
+                self._evaluate_subtree_expression(node, child)
+                for child in expression.children
+            ]
+
+            # One impossible condition makes the entire AND impossible.
+            if SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE in results:
+                return SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+
+            # Individual possible matches do not prove that the
+            # same descendant satisfies every condition.
+            return SubtreeResult.UNKNOWN
+
+        if isinstance(expression, OrNode):
+            results = [
+                self._evaluate_subtree_expression(node, child)
+                for child in expression.children
+            ]
+
+            if SubtreeResult.COULD_MATCH_IN_SUBTREE in results:
+                return SubtreeResult.COULD_MATCH_IN_SUBTREE
+
+            if all(
+                result == SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+                for result in results
+            ):
+                return SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+            return SubtreeResult.UNKNOWN
+        raise TypeError("Invalid expression node.")
+
+    def evaluate_subtree(self, node):
+
+        return self._evaluate_subtree_expression(
+            node,
+            self.expression,
+        )
 
 
 # ============================================================
@@ -712,8 +773,9 @@ class TreeFilterHelper:
         self._active = False
 
         # apply definitions
-        self.do_not_apply_to_nodes_type=["dir"]
+        self.do_not_apply_to_nodes_type=["root"]
         self.default_filtered_ids=[]
+        self.database_fields=[]
 
     def set_tree_manager(self, tree_manager):
         self.tree_manager = tree_manager
@@ -726,9 +788,29 @@ class TreeFilterHelper:
     # FILTER TYPE ACCESS
     # ---------------------------------------------------------
 
+    def _get_fields_on_db(self, node: TreeNode) -> list[str]:
+        if not node:
+            return []
+        # only db filenodes contain db info in info
+        if node.i_am == "file":
+            return self.database_fields
+        return []
+
+    def set_database_fields(self, database_fields: list[str] | None):
+        self.database_fields = list(
+            dict.fromkeys(database_fields or [])
+        )
+
+    def _get_db_info(self, node: TreeNode) -> dict:
+        if not node or node.i_am != "file":
+            return {}
+        if not node.info:
+            return {}
+        fields = self._get_fields_on_db(node)
+        return dict(zip(fields, node.info))
+
     def get_filter_types(self):
         return self.filters.get_filter_types()
-    
 
     def get_predicate(self, filter_data):
 
@@ -756,16 +838,50 @@ class TreeFilterHelper:
                 "value": value,
             }
         )
+    
+    def get_subtree_predicate(self,filter_data):
+        if filter_data.filter_type != "field":
+            raise ValueError(
+                f"Unsupported filter type: {filter_data.filter_type}"
+            )
+
+        field = filter_data.field
+        operator = filter_data.operator
+
+        if not field:
+            raise ValueError("Filter field cannot be empty.")
+
+        if operator not in self.OPERATORS:
+            raise ValueError(
+                f"Unsupported operator: {operator}"
+            )
+
+        return lambda node, value: self._match_subtree_field(
+            node,
+            {
+                "field": field,
+                "operator": operator,
+                "value": value,
+            }
+        )
 
     # ---------------------------------------------------------
     # NODE EVALUATION
     # ---------------------------------------------------------
 
     def matches(self, node):
+        """whether the node itself matches"""
         if node is None:
             return False
 
         return self.filters.matches(node)
+    
+    def evaluate_subtree(self, node):
+        """whether the subtree can safely be excluded"""
+        if node is None:
+            return SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+
+        return self.filters.evaluate_subtree(node)
 
     def apply_single_node(self, node: TreeNode, recursive=True):
         """
@@ -797,32 +913,48 @@ class TreeFilterHelper:
 
         return changed, results
     
-    def _apply_filter_to_node(self, node:TreeNode, results:dict, changed:list):
+    def _apply_filter_to_node(self, node: TreeNode, results: dict, changed: list):
         if node is None:
-            return
-        if not node.loaded:
             return
         if node.hidden is None:
             return
         if node.i_am != "file":
+            subtree_result = self.evaluate_subtree(node)
             if node.i_am in self.do_not_apply_to_nodes_type:
                 return
-            if node.id in self.default_filtered_ids:
+        if not node.loaded:
+            if subtree_result != SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE: 
                 return
-            # if self.tree_manager.has_visible_descendants(node):
-            #     return
-            if self.tree_manager.has_descendant_by_attribute(
-                node, "loaded", False
-            ):
-                return
+        if node.id in self.default_filtered_ids:
+            return
         self._remember_visibility(node)
 
-        matched = self.matches(node)
-        results[node.id] = matched
+        # -------------------------------------------------
+        # FILE: Evaluate the node itself
+        # -------------------------------------------------
+        if node.i_am == "file":
+            matched = self.matches(node)
+            results[node.id] = matched
+
+        # -------------------------------------------------
+        # DIRECTORY: Evaluate the subtree
+        # -------------------------------------------------
+        else:
+            # A directory can also independently match.
+            node_matches = self.matches(node)
+            results[node.id] = (
+                node_matches
+                or subtree_result
+                != SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+            )
+            matched = results[node.id]
+
         old_filtered = node.filtered
 
-        # apply 
-        filtered = not results[node.id]
+        # -------------------------------------------------
+        # APPLY VISIBILITY
+        # -------------------------------------------------
+        filtered = not matched
         self.tree_manager.set_node_attribute(
             node.id,
             "filtered",
@@ -830,7 +962,6 @@ class TreeFilterHelper:
         )
 
         self._update_visibility(node, matched)
-
         if old_filtered != node.filtered:
             changed.append(node.id)
     
@@ -894,7 +1025,7 @@ class TreeFilterHelper:
         if self.tree_manager is None:
             raise RuntimeError("TreeManager is required.")
 
-        nodes:list[TreeNode] = list(self.tree_manager.get_loaded_nodes())
+        nodes:list[TreeNode] = list(self.tree_manager.all_nodes) #self.tree_manager.get_loaded_nodes())
 
         # No expression means restore previous visibility.
         if self.filters.get_expression() is None:
@@ -905,7 +1036,7 @@ class TreeFilterHelper:
 
         results = {}
         filtered_list=[]
-
+        could_match_dict={}
         for node in nodes:
 
             # Remember original visibility before filtering.
@@ -914,13 +1045,17 @@ class TreeFilterHelper:
             # Evaluate the node.
             matched = self.matches(node)
             results[node.id] = matched
+            could_match_dict[node.id]=self.evaluate_subtree(node)
         
         has_chidren:list[TreeNode]=[]
         for node in nodes:
+            could_match=could_match_dict.get(node.id,
+                        self.evaluate_subtree(node))
             if not node.loaded:
-                continue
+                if could_match != SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE:
+                    continue
             # Placeholder nodes are not modified.
-            if node.filtered is None:
+            if node.hidden is None:
                 continue
             if node.i_am != "file":
                 # Keep containers as directories visible for extension filters.
@@ -932,7 +1067,8 @@ class TreeFilterHelper:
                     continue
                 if node.child_count()>0:
                     has_chidren.append(node)
-                    continue
+                    if could_match != SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE:
+                        continue
             # apply 
             filtered = not results[node.id]
             self.tree_manager.set_node_attribute(
@@ -944,8 +1080,11 @@ class TreeFilterHelper:
                 filtered_list.append(node.id)
 
         for node in has_chidren:  
+            could_match=could_match_dict.get(node.id,
+                        self.evaluate_subtree(node))
             if self.tree_manager.has_descendant_by_attribute(node,"loaded",False):
-                continue
+                if could_match != SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE:
+                    continue
 
             visible_files = False
             file_list=self.tree_manager.get_children_by_attribute(node,"i_am","file")
@@ -984,10 +1123,15 @@ class TreeFilterHelper:
         if self.tree_manager is None:
             return [],{}
         
-        for node in list(self.tree_manager.get_loaded_nodes()):
+        # for node in list(self.tree_manager.get_loaded_nodes()):
+        for node in list(self.tree_manager.get_nodes_by_attribute("filtered",True)):
             if node.hidden is None:
                 continue
-            if node.filtered == False:
+            # if node.filtered == False:
+            #     continue
+            if node.i_am in self.do_not_apply_to_nodes_type:
+                continue
+            if node.id in self.default_filtered_ids:
                 continue
             self.tree_manager.set_node_attribute(
                 node.id,
@@ -1017,7 +1161,18 @@ class TreeFilterHelper:
         operator = config["operator"]
         target = config.get("value")
 
-        actual = self.resolver.resolve(node, field)
+        if field.startswith("info."):
+            # DATABASE FIELDS
+            info = self._get_db_info(node)
+            actual = info.get(field[5:])
+
+        else:
+            # TREE FIELDS
+            actual = self.resolver.resolve(node, field)
+        
+        # -------------------------------------------------
+        # EXISTING OPERATORS
+        # -------------------------------------------------
 
         if operator == "is_empty":
             return actual is None or actual == ""
@@ -1063,14 +1218,212 @@ class TreeFilterHelper:
                 actual_text,
                 re.IGNORECASE,
             ) is not None
+        
+        is_datetime = "dt_" in field.casefold()
 
         if operator in ("gt", "gte", "lt", "lte"):
+
+            try:
+                if is_datetime:
+                    actual_value, target_value = (
+                        self.convert_datetime_comparison(actual, target)
+                    )
+                else:
+                    actual_value = float(actual)
+                    target_value = float(target)
+
+                # Don't compare incompatible temporal types
+                if type(actual_value) is not type(target_value):
+                    return False
+
+            except (TypeError, ValueError):
+                return False
+
+            comparisons = {
+                "gt": actual_value > target_value,
+                "gte": actual_value >= target_value,
+                "lt": actual_value < target_value,
+                "lte": actual_value <= target_value,
+            }
+
+            return comparisons[operator]
+
+        raise ValueError(f"Unknown operator: {operator}")
+    
+    @staticmethod
+    def convert_datetime_comparison(actual, target):
+
+        actual_dt = datetime.fromisoformat(str(actual))
+        target = str(target).strip()
+
+        # -------------------------------------------------
+        # TIME comparison
+        # -------------------------------------------------
+        time_value, is_time = SQLG.is_time_hhmmss_format(target)
+
+        if is_time:
+            if time_value.count(":") == 1:
+                time_value += ":00"
+            target_time = time.fromisoformat(time_value)
+            return actual_dt.time(), target_time
+
+        # -------------------------------------------------
+        # DATE comparison
+        # -------------------------------------------------
+        date_value, is_date = SQLG.is_date_yyyymmdd_format(target)
+
+        if is_date:
+            if "%" in date_value or "*" in date_value:
+                raise ValueError("Wildcard date cannot be compared")
+
+            if len(date_value) == 4:
+                date_value += "-01-01"
+            elif len(date_value) == 7:
+                date_value += "-01"
+
+            target_date = date.fromisoformat(date_value)
+            return actual_dt.date(), target_date
+
+        # -------------------------------------------------
+        # FULL DATETIME comparison
+        # -------------------------------------------------
+        target_dt = datetime.fromisoformat(target)
+
+        return actual_dt, target_dt
+    
+    # def _convert_comparison_value(self, value, is_datetime=False):
+
+    #     if not is_datetime:
+    #         return float(value)
+
+    #     value = str(value).strip()
+
+    #     # Time only: HH:MM[:SS[.ffffff]]
+    #     try:
+    #         return time.fromisoformat(value)
+    #     except ValueError:
+    #         pass
+
+    #     # Date only: YYYY-MM-DD
+    #     try:
+    #         return date.fromisoformat(value)
+    #     except ValueError:
+    #         pass
+
+    #     # Full datetime
+    #     try:
+    #         return datetime.fromisoformat(value)
+    #     except ValueError:
+    #         raise ValueError(f"Invalid date/time value: {value}")
+    
+
+    def _match_subtree_field(self, node: TreeNode, config: dict) -> SubtreeResult:
+        """Returns whether anything below the current node could match"""
+        field = str(config["field"])
+        operator = config["operator"]
+        target = config.get("value")
+
+        # -------------------------------------------------
+        # Fields that cannot be evaluated for descendants
+        # -------------------------------------------------
+        if node.i_am == "file":
+            # no subtree :)
+            return SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+        if "path" in field.casefold():
+            return SubtreeResult.COULD_NOT_MATCH_IN_SUBTREE
+        
+        # -------------------------------------------------
+        # Fields that may match in descendants
+        # -------------------------------------------------
+        field_lower = field.casefold()
+
+        if any(x in field_lower for x in ("dt_", "name", "size")):
+            return SubtreeResult.COULD_MATCH_IN_SUBTREE
+
+        # -------------------------------------------------
+        # Resolve actual value
+        # -------------------------------------------------
+        if field.startswith("info."):
+            info = self._get_db_info(node)
+            actual = info.get(field[5:])
+
+        else:
+            actual = self.resolver.resolve(node, field)
+
+        # -------------------------------------------------
+        # Empty checks
+        # -------------------------------------------------
+        if operator == "is_empty":
+            return (
+                SubtreeResult.COULD_MATCH_IN_SUBTREE
+                if actual is None or actual == ""
+                else SubtreeResult.UNKNOWN
+            )
+
+        if operator == "is_not_empty":
+            return (
+                SubtreeResult.COULD_MATCH_IN_SUBTREE
+                if actual is not None and actual != ""
+                else SubtreeResult.UNKNOWN
+            )
+
+        # -------------------------------------------------
+        # Missing values
+        # -------------------------------------------------
+        if actual is None:
+            if operator == "not_equals":
+                return SubtreeResult.COULD_MATCH_IN_SUBTREE
+            return SubtreeResult.UNKNOWN
+
+        actual_text = str(actual)
+        target_text = str(target)
+
+        a = actual_text.casefold()
+        t = target_text.casefold()
+
+        # -------------------------------------------------
+        # String operators
+        # -------------------------------------------------
+        if operator == "contains":
+            matched = t in a
+
+        elif operator == "not_contains":
+            matched = t not in a
+
+        elif operator == "equals":
+            matched = a == t
+
+        elif operator == "not_equals":
+            matched = a != t
+
+        elif operator == "startswith":
+            matched = a.startswith(t)
+
+        elif operator == "endswith":
+            matched = a.endswith(t)
+
+        elif operator == "glob":
+            import fnmatch
+            matched = fnmatch.fnmatchcase(a, t)
+
+        elif operator == "regex":
+            import re
+            matched = re.search(
+                target_text,
+                actual_text,
+                re.IGNORECASE
+            ) is not None
+
+        # -------------------------------------------------
+        # Numeric operators
+        # -------------------------------------------------
+        elif operator in ("gt", "gte", "lt", "lte"):
 
             try:
                 actual_number = float(actual)
                 target_number = float(target)
             except (TypeError, ValueError):
-                return False
+                return SubtreeResult.UNKNOWN
 
             comparisons = {
                 "gt": actual_number > target_number,
@@ -1079,7 +1432,13 @@ class TreeFilterHelper:
                 "lte": actual_number <= target_number,
             }
 
-            return comparisons[operator]
+            matched = comparisons[operator]
 
-        raise ValueError(f"Unknown operator: {operator}")
-    
+        else:
+            raise ValueError(f"Unknown operator: {operator}")
+
+        return (
+            SubtreeResult.COULD_MATCH_IN_SUBTREE
+            if matched
+            else SubtreeResult.UNKNOWN
+        )

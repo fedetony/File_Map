@@ -10,6 +10,7 @@ from widgets.class_filter_widget import TreeFilterWidget, NodeFilterManager
 # from models.class_enums_definitions import SelectionByTypeMode
 
 from typing import Iterable
+import os
 
 from models.class_filter_data import (
     FilterData,
@@ -140,7 +141,7 @@ class DefaultFilterProvider(FilterProvider):
                 return bl[2].info
         return db_map_pair
 
-    def get_db_fields_dict(self)->dict:
+    def get_db_fields_dict(self)->list:
         """
         Get the fields dictionary.
         """
@@ -150,13 +151,20 @@ class DefaultFilterProvider(FilterProvider):
             return
         loaded_nodes=self.tree_manager.get_loaded_nodes()
         for node in loaded_nodes:
+            if node.i_am in ("database"):
+                map_list=self.fmap.cma.get_maps_in_db(node.db)
+                fm=self.fmap.cma.get_file_map(node.db)
+                if fm and map_list:
+                    return fm.db.get_column_list_of_table(map_list[0])                    
             if node.i_am in ("file","map"):
                 db_map_pair=self._get_db_map_pair(node)
                 if db_map_pair and db_map_pair[0] and db_map_pair[1]:
-                    return self.fmap.cma.get_map_info_as_dict(db_map_pair[0],db_map_pair[1])
+                    fm=self.fmap.cma.get_file_map(db_map_pair[0])
+                    if fm and map_list:
+                        return fm.db.get_column_list_of_table(db_map_pair[1])                    
                 else:
                     break
-        return {}
+        return []
 
     def refresh_database_fields(self):
         """
@@ -168,12 +176,14 @@ class DefaultFilterProvider(FilterProvider):
         if not isinstance(self.tree_manager,TreeManager):
             return
                         
-        fields_dict= self.get_db_fields_dict()            
+        f_list= self.get_db_fields_dict()            
         fields_list = []
-        for field in fields_dict.keys():
+        for field in f_list:
             fields_list.append(f"info.{field}")
 
         self.add_fields(fields_list)
+        # add the fields to helper to process them
+        self.widget.set_database_fields(f_list)
     
     # ==================================================
     # FIELD MANAGEMENT
@@ -187,15 +197,15 @@ class DefaultFilterProvider(FilterProvider):
     def set_fields(self, fields):
         self.fields = list(fields)
 
-    def add_fields(self, fields):
+    def add_fields(self, fields:list):
         existing = {
             field.key for field in self.fields
         }
 
         for field in fields:
-            if field.key not in existing:
+            if field not in existing:
                 self.fields.append(field)
-                existing.add(field.key)
+                existing.add(field)
 
     def get_field(self, key):
         return next(
@@ -275,4 +285,72 @@ class DefaultFilterProvider(FilterProvider):
         else:            
             return f_h.clear()
     
+    def _directory_has_matching_records(
+        self,
+        node: TreeNode,
+        where_filter: str,
+    ) -> bool:
+
+        fm = self._get_fm(node)
+
+        if fm is None:
+            return False
+
+        a_map = node.map
+        ext_path = node.itempath
+
+        if ext_path and not ext_path.endswith(os.sep):
+            ext_path += os.sep
+
+        sep = "'" + os.sep + "'"
+        rep = "char(92)" if os.sep == "/" else "'/'"
+
+        where_path = (
+            f"replace(filepath, {rep}, {sep}) LIKE "
+            + fm.db.quotes(ext_path + "%")
+        )
+
+        where = f"({where_path}) AND ({where_filter})"
+
+        result = fm.db.get_data_from_table(
+            a_map,
+            "1",
+            where,
+            limit=1,  # If supported by your database wrapper.
+        )
+
+        return bool(result)
+    
+#     def set_subtree_predicate(self, predicate):
+#         """
+#         Set an optional predicate to determine whether
+#         a node's subtree contains a matching item.
+#         """
+#         self.subtree_predicate = predicate
+    
+# class DatabaseFilterProvider(DefaultFilterProvider):
+
+#     def __init__(self, fields=None):
+#         super().__init__(fields)
+
+#         self.db_structurer = None
+
+#     def set_database_structurer(self, structurer):
+#         self.db_structurer = structurer
+
+#         self.set_subtree_predicate(
+#             self.database_subtree_matches
+#         )    
+    
+#     def database_subtree_matches(self, node:TreeNode, value):
+
+#         if self.db_structurer is None:
+#             return False
+
+#         # Database-backed descendant matching
+#         # using node.db, node.map and node.itempath
+
+#         return self.db_structurer.subtree_matches(
+#             node
+#         )
         

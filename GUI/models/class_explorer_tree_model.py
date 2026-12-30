@@ -69,6 +69,7 @@ class ExplorerTreeModel(QAbstractItemModel):
         self.filter_provider.apply_from_widget(self.t_m)
     
     def _trigger_filtering(self, node: TreeNode):
+        self.expanding_many= self.action_provider.expanding_many
         if self.expanding_many:
             return
         self.filter_provider.widget.clear_visibility()

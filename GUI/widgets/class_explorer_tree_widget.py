@@ -972,6 +972,10 @@ class ExplorerTreeWidget(QWidget):
             self.filter_service_apply)
     
     def filter_service_apply(self,do_refresh=True):
+        self.expanding_many=self.action_provider.expanding_many 
+        #or self.lazyLoading.expanding_many
+        if self.expanding_many:
+            return
         self.filter_provider.widget.clear_visibility()
         hidden_id_list,_=self.filter_provider.apply_from_widget(self.t_m)
         self.do_hide_filtered()

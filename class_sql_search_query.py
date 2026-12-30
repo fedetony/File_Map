@@ -434,14 +434,19 @@ class SQLSearchGenerator:
         Returns:
             tuple: match string, True if hh:mm:ss format
         """
-        # Define units to convert from
-        input_str=input_str.strip().lower()
-        # Regular expression patterns for different input formats
-        pattern_hhmmss = r'((?:[2][0-3]|[0-1]\d):[0-5]\d:[0-5]\d(?:\.)?(?:\d+)?)'
-        match = re.match(pattern_hhmmss, input_str)
+        input_str = input_str.strip().lower()
+
+        pattern_hhmmss = (
+            r'((?:[01]\d|2[0-3]):[0-5]\d'
+            r'(?::[0-5]\d(?:\.\d+)?)?)'
+        )
+
+        match = re.fullmatch(pattern_hhmmss, input_str)
+
         if match:
-            return  str(match.group(1)), True
-        return input_str,False
+            return match.group(1), True
+
+        return input_str, False
     
     @staticmethod
     def is_date_yyyymmdd_format(input_str:str)->tuple:

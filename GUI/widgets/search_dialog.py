@@ -17,6 +17,7 @@ from widgets.ask_new_name_dialog import NewMapDialog
 
 from models.class_provider_engine import DefaultProviderEngine, FM
 from models.class_action_provider import *
+from models.class_filter_provider import *
 
 from models.class_style_provider import *
 from models.class_lazy_loader import *
@@ -317,6 +318,8 @@ class SearchDialog(QtWidgets.QDialog):
         self.results_tree.nodeClicked.connect(self._show_node_properties)
         self.results_tree.currentSelectionChanged.connect(self._on_current_selection_changed)
         self.results_tree.filtersApplied.connect(self.filters_applied)
+        if isinstance(self.explorer_config.filter_provider,DefaultFilterProvider):
+            self.explorer_config.filter_provider.set_filemap(self.fmap)
         # Exporter widget
         self._set_export_default_configuration()
 

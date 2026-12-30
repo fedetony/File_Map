@@ -631,7 +631,7 @@ class MappingMenu(QtCore.QObject):
         menu.addSeparator()
         
         self._add_action_to_menu(
-            "Delete Selected Maps", 
+            menu, "Delete Selected Maps", 
             self._menu_delete_maps, context
         )
 
@@ -649,7 +649,7 @@ class MappingMenu(QtCore.QObject):
 
         return menu
 
-    def _add_action_to_menu(self, menu, name, callback, context=None):
+    def _add_action_to_menu(self, menu: QtWidgets.QMenu, name:str, callback, context=None):
         """Create and configure a menu action."""
         action = menu.addAction(name)
 

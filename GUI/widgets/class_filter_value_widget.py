@@ -823,14 +823,14 @@ class FilterValueWidget(QtWidgets.QWidget):
         # FILENAME
         # --------------------------------------------------
         if field_type == "filename":
-            if FM.clean_filename(raw) != raw:
+            if not FM.valid_characters_in_filename(raw):
                 return False, "Filename contains invalid characters."
 
         # --------------------------------------------------
         # PATH / MOUNT
         # --------------------------------------------------
-        if field_type in ("path", "mount"):
-            if any(ord(char) < 32 for char in raw):
+        if field_type in ("path", "mount") or "path" in field_type:
+            if not FM.valid_characters_in_path(raw): #any(ord(char) < 32 for char in raw):
                 return False, "Invalid control characters."
 
         # --------------------------------------------------

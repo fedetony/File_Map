@@ -2,6 +2,13 @@
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from enum import Enum, auto
+
+class SubtreeResult(Enum):
+    COULD_MATCH_IN_SUBTREE = auto() 
+    COULD_NOT_MATCH_IN_SUBTREE = auto()
+    UNKNOWN = auto()
+
 from controllers.class_tree_node_manager import TreeNode
 
 SIZE_OPERATORS = [
@@ -89,9 +96,11 @@ class FilterData:
     predicate: Callable | None = None
     validator: Callable | None = None
     formatter: Callable | None = None
+    # NEW: subtree evaluation
+    subtree_predicate: Callable | None = None 
 
     # State
-    enabled: bool = True
+    enabled: bool = True  
 
     # Documentation
     description: str = ""
@@ -115,6 +124,24 @@ class FilterData:
             )
 
         return bool(self.predicate(node, self.value))
+    
+    def evaluate_subtree(self, node):
+        if not self.enabled:
+            return SubtreeResult.COULD_MATCH_IN_SUBTREE
+
+        if self.subtree_predicate is None:
+            return SubtreeResult.UNKNOWN
+
+        result = self.subtree_predicate(
+            node,
+            self.value,
+        )
+
+        if not isinstance(result, SubtreeResult):
+            raise TypeError(
+                f"Invalid subtree result for filter {self.id!r}")
+
+        return result
 
     def display_value(self) -> str:
         if self.formatter is not None:
